@@ -1,0 +1,41 @@
+/* The library page of `yandex --serve` (shared tokens, header, and dialogs come first). */
+main { padding: 18px max(20px, env(safe-area-inset-right)) 48px max(20px, env(safe-area-inset-left)); }
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand img { flex: none; border-radius: 8px; }
+
+.library {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px;
+  margin: 0; padding: 0; list-style: none;
+}
+.card {
+  overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+  transition: transform .2s ease, box-shadow .2s ease;
+}
+.card:hover { transform: translateY(-2px); box-shadow: 0 14px 40px -18px var(--shadow); }
+.card > a { display: block; color: inherit; text-decoration: none; }
+.card > a:focus-visible { outline-offset: -2px; border-radius: 14px; }
+.cover { display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; background: var(--surface-2); color: var(--muted); }
+.cover img { width: 100%; height: 100%; object-fit: cover; transition: transform .3s ease; }
+.card:hover .cover img { transform: scale(1.03); }
+.cover svg { width: 40px; height: 40px; stroke-width: 1.4; }
+.card-body { padding: 10px 14px 12px; }
+.card-title { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.card-meta { margin-top: 2px; color: var(--muted); font-size: 12.5px; }
+
+.card-job { display: flex; align-items: center; gap: 10px; padding: 0 14px 12px; font-size: 12.5px; }
+.card-job-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.card-job-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-job .bar { height: 3px; margin-top: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.card-job .bar span { display: block; height: 100%; min-width: 6%; background: var(--accent); transition: width .3s; }
+.card-job .chip { height: 26px; padding: 0 10px; text-decoration: none; color: inherit; }
+.card-job.failed .card-job-title { color: var(--bad); }
+.card-job-title { font-weight: 500; }
+
+.library-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 96px 0; text-align: center; }
+.library-empty p:first-child { font-size: 18px; font-weight: 600; }
+.library-empty .chip { margin-top: 10px; }
+
+.field-wide { flex-direction: column; align-items: stretch; gap: 6px; }
+.field-wide input { width: 100%; text-align: left; }
+.card-job.failed .card-job-text span { white-space: normal; }
+.card-folder { color: var(--muted); font-weight: 400; }

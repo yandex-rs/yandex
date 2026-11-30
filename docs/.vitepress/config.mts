@@ -13,6 +13,8 @@ export default defineConfig({
   description:
     'Archive Yandex Images results on your own disk and browse them in a fast offline gallery.',
   cleanUrls: true,
+  // The guides link to the local server at http://localhost:8787/.
+  ignoreDeadLinks: 'localhostLinks',
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}logo.svg` }],
     ['meta', { name: 'theme-color', content: '#2563eb' }],
@@ -42,6 +44,7 @@ export default defineConfig({
           { text: 'Offline gallery', link: '/guide/gallery' },
           { text: 'Similar images', link: '/guide/similar-images' },
           { text: 'Local server', link: '/guide/server' },
+          { text: 'Docker', link: '/guide/docker' },
         ],
       },
       {

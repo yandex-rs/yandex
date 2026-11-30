@@ -29,7 +29,7 @@ never cropped; small images are enlarged at most 2× so they stay sharp.
 | --- | --- |
 | <kbd>←</kbd> <kbd>→</kbd>, swipe | Previous or next image |
 | <kbd>Home</kbd> <kbd>End</kbd> | First or last image |
-| <kbd>↓</kbd> | Open the similar images of this image |
+| <kbd>↓</kbd> | Open the similar images of this image; with the [server](./server), offers to find them if there are none yet |
 | <kbd>↑</kbd> | Back to the image they belong to |
 | <kbd>I</kbd> | Image information |
 | <kbd>Esc</kbd>, click outside the photo | Close (or go back one level) |

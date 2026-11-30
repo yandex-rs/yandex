@@ -34,8 +34,8 @@ features:
     title: Resumable and safe to stop
     details: Every image is checkpointed. Press Ctrl+C at any time and the index and gallery are saved; rerun to continue.
   - icon: <svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="12" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m8 10 2 2-2 2M12.5 14H16"/></svg>
-    title: Local server for curation
-    details: Run yandex --serve to move images between folders, delete them, and start similar-image searches from the browser.
+    title: Run it from the browser
+    details: yandex --serve, or one docker run, gives you a home page of galleries. Create new ones from a search, curate, and find similar images.
   - icon: <svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>
     title: Private by design
     details: Runs on your machine, reads no browser cookies, and keeps the gallery free of remote resources. Model evaluation is strictly opt-in.
@@ -74,11 +74,11 @@ yandex "macro nature" \
 <div class="yx-step">
 <span class="yx-num">3</span>
 <h3>Browse</h3>
-<p>Open the gallery from disk, or serve it to curate.</p>
+<p>Open the gallery from disk, or serve the folder.</p>
 
 ```sh
 open nature/index.html
-yandex --serve --output nature
+yandex --serve
 ```
 
 </div>

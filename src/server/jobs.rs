@@ -1,6 +1,9 @@
-//! Background similar-image searches started from the served gallery.
+//! Background searches started from the served pages: similar images for an
+//! archived image, or a new gallery from a search query. One runs at a time,
+//! which also keeps the request rate to Yandex modest.
 
 use std::{
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
 };
@@ -8,12 +11,32 @@ use std::{
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::{Challenge, Config, Interrupt, Outcome, Progress, Stop, archive_similar};
+use crate::{
+    Challenge, Config, Interrupt, Outcome, Progress, Stop, archive_similar,
+    archive_with_challenge_retry,
+};
 
-/// What the gallery asks for when it starts a search.
+/// What the gallery asks for when it searches for similar images.
 #[derive(Debug, Deserialize)]
 pub(super) struct SimilarRequest {
     pub(super) id: String,
+    pub(super) max_pages: usize,
+    pub(super) limit: usize,
+}
+
+/// What a background job does.
+#[derive(Debug, Clone)]
+pub(super) enum Task {
+    /// Archive images similar to an archived image into its gallery.
+    Similar { seed: String },
+    /// Archive a text query or Yandex Images URL into a new gallery.
+    Search { query: String },
+}
+
+/// Where a job writes and how much it may fetch.
+pub(super) struct Target {
+    pub(super) dir: PathBuf,
+    pub(super) gallery: String,
     pub(super) max_pages: usize,
     pub(super) limit: usize,
 }
@@ -22,9 +45,18 @@ pub(super) struct SimilarRequest {
 #[derive(Debug, Clone, Default, Serialize)]
 pub(super) struct Job {
     pub(super) id: u64,
+    /// `similar` or `search`.
+    pub(super) kind: &'static str,
+    /// The gallery (folder name) the job writes to.
+    pub(super) gallery: String,
+    /// The seed image of a similar search; empty for a new gallery.
     pub(super) seed: String,
+    /// The query of a new gallery.
+    pub(super) query: Option<String>,
     /// `running`, `done`, `stopped`, or `failed`.
     pub(super) state: &'static str,
+    /// A stop was requested; the job ends after the current download.
+    pub(super) stopping: bool,
     pub(super) page: usize,
     pub(super) max_pages: usize,
     pub(super) attempt: usize,
@@ -53,28 +85,51 @@ impl Jobs {
     }
 
     pub(super) fn stop(&self) -> bool {
-        lock(&self.interrupt)
+        let requested = lock(&self.interrupt)
             .as_ref()
             .map(Interrupt::trigger)
-            .is_some()
+            .is_some();
+        if requested {
+            self.update(|job| job.stopping = true);
+        }
+        requested
     }
 
-    pub(super) fn start(&self, base: &Config, request: SimilarRequest) -> Result<Job> {
+    /// Check the limits and that no other job runs, before any files are created.
+    pub(super) fn prepare(&self, base: &Config, target: &Target) -> Result<Config> {
         let mut config = base.clone();
-        config.max_pages = request.max_pages;
-        config.limit = request.limit;
+        config.output.clone_from(&target.dir);
+        config.max_pages = target.max_pages;
+        config.limit = target.limit;
         config.offline = true;
         config.interrupt = Interrupt::new();
         config.validate()?;
+        ensure!(
+            lock(&self.current)
+                .as_ref()
+                .is_none_or(|job| job.state != "running"),
+            "another search is already running; wait for it or stop it"
+        );
+        Ok(config)
+    }
+
+    pub(super) fn start(&self, config: Config, target: Target, task: Task) -> Result<Job> {
         let job = {
             let mut current = lock(&self.current);
             ensure!(
                 current.as_ref().is_none_or(|job| job.state != "running"),
-                "a similar-image search is already running"
+                "another search is already running; wait for it or stop it"
             );
+            let (kind, seed, query) = match &task {
+                Task::Similar { seed } => ("similar", seed.to_ascii_lowercase(), None),
+                Task::Search { query } => ("search", String::new(), Some(query.clone())),
+            };
             let job = Job {
                 id: current.as_ref().map_or(1, |job| job.id + 1),
-                seed: request.id.to_ascii_lowercase(),
+                kind,
+                gallery: target.gallery,
+                seed,
+                query,
                 state: "running",
                 max_pages: config.max_pages,
                 limit: config.limit,
@@ -85,15 +140,16 @@ impl Jobs {
         };
         *lock(&self.interrupt) = Some(config.interrupt.clone());
         let jobs = self.clone();
-        let seed = job.seed.clone();
         thread::spawn(move || {
-            let result = archive_similar(
-                &seed,
-                None,
-                &config,
-                |event| jobs.update(|job| record(job, event)),
-                |_| false,
-            );
+            let progress = |event| jobs.update(|job| record(job, event));
+            let result = match task {
+                Task::Similar { seed } => {
+                    archive_similar(&seed, None, &config, progress, |_| false)
+                }
+                Task::Search { query } => {
+                    archive_with_challenge_retry(&query, &config, progress, |_| false)
+                }
+            };
             *lock(&jobs.interrupt) = None;
             jobs.update(|job| match result {
                 Ok(report) => {
@@ -168,13 +224,17 @@ mod tests {
     #[test]
     fn rejects_out_of_range_settings_before_starting() {
         let jobs = Jobs::default();
-        let request = |max_pages, limit| SimilarRequest {
-            id: "a".repeat(64),
+        let target = |max_pages, limit| Target {
+            dir: PathBuf::from("unused"),
+            gallery: "g".into(),
             max_pages,
             limit,
         };
-        assert!(jobs.start(&Config::default(), request(0, 10)).is_err());
-        assert!(jobs.start(&Config::default(), request(2, 0)).is_err());
+        assert!(jobs.prepare(&Config::default(), &target(0, 10)).is_err());
+        assert!(jobs.prepare(&Config::default(), &target(2, 0)).is_err());
+        let config = jobs.prepare(&Config::default(), &target(2, 5)).unwrap();
+        assert_eq!((config.max_pages, config.limit), (2, 5));
+        assert!(config.offline);
         assert!(jobs.latest().is_none());
         assert!(!jobs.stop());
     }

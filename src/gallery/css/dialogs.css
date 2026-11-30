@@ -44,6 +44,9 @@
 .job-bar { height: 3px; margin-top: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .job-bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
 .job[data-state="running"] .job-bar span { min-width: 6%; }
-.job:not([data-state="running"]) .job-bar { display: none; }
+.job[data-state="stopping"] .job-bar span { min-width: 6%; background: var(--muted); }
+.job:not([data-state="running"]):not([data-state="stopping"]) .job-bar { display: none; }
+.job[data-state="failed"] #job-title { color: var(--bad); }
 .job-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .job-actions .chip { height: 28px; padding: 0 10px; text-decoration: none; color: inherit; }
+.job[data-state="failed"] .job-text span { white-space: normal; }

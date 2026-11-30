@@ -8,7 +8,7 @@ images can be seeds too, so you can explore as deep as you like.
 
 ## From the gallery
 
-With the [local server](./server) running, open an image and choose
+With the [local server](./server) running, open a gallery and an image, and choose
 **Find similar images**. Pick how many result pages to read and how many new
 images to save at most, then start the search. Results appear in the gallery
 while the search runs; **Show** opens them.

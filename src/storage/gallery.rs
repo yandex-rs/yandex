@@ -10,7 +10,9 @@ use std::{
 use anyhow::Result;
 use url::Url;
 
-use crate::gallery::{HTML_NAME, Item, Page, render, similar_command};
+use serde::Serialize;
+
+use crate::gallery::{HTML_NAME, Item, Page, query_title, render, similar_command};
 
 use super::{
     durable::{atomic_write, sync_directory},
@@ -102,4 +104,54 @@ fn build_page<'a>(dir: &Path, index: &'a Index, live: bool) -> Result<Page<'a>> 
         items,
         similar,
     })
+}
+
+/// A short description of an archive, for the library page of `yandex --serve`.
+#[derive(Debug, Serialize)]
+pub struct Summary {
+    /// The search text, when the archive came from a text search.
+    pub title: Option<String>,
+    pub source: String,
+    pub images: usize,
+    pub review: usize,
+    pub discarded: usize,
+    /// Images with linked similar images.
+    pub similar: usize,
+    /// The newest local file, relative to the archive.
+    pub cover: Option<String>,
+}
+
+pub(super) fn summary(dir: &Path, index: &Index) -> Summary {
+    let local: Vec<_> = index
+        .entries
+        .iter()
+        .filter_map(|entry| local_path(dir, entry).map(|path| (entry, path)))
+        .collect();
+    let cover = local
+        .iter()
+        .rev()
+        .find(|(entry, _)| entry.status == super::Disposition::Keep)
+        .or_else(|| local.last())
+        .map(|(_, path)| (*path).to_owned());
+    Summary {
+        title: query_title(&index.source),
+        source: index.source.clone(),
+        images: local.len(),
+        review: index
+            .entries
+            .iter()
+            .filter(|entry| entry.status == super::Disposition::Review)
+            .count(),
+        discarded: index
+            .entries
+            .iter()
+            .filter(|entry| entry.status == super::Disposition::Discard)
+            .count(),
+        similar: index
+            .similar
+            .values()
+            .filter(|targets| !targets.is_empty())
+            .count(),
+        cover,
+    }
 }

@@ -27,7 +27,7 @@ index checkpoints stay on disk if a run stops.
 | `archive_saved_page(url, html, &config, progress)` | Import a browser-saved results page. |
 | `archive_saved_similar_page(image_id, url, html, &config, progress)` | Import saved similar results for an archived image. |
 | `generate_offline(dir)` | Rebuild `index.html` from `index.json`. |
-| `serve(&config, port, ready)` | Run the [local server](../guide/server) for `config.output`. |
+| `serve(&config, bind, ready)` | Run the [local server](../guide/server) for the galleries in `config.output`. |
 
 ## Stop a run
 

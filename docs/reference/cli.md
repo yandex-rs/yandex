@@ -5,7 +5,8 @@ yandex [OPTIONS] [INPUT]
 ```
 
 `INPUT` is a text query or a Yandex Images search, viewer, or similar-results
-URL. It is optional with `--similar-to`, `--render-existing`, and `--serve`.
+URL. It is optional with `--similar-to` and `--render-existing`, and not used
+with `--serve`.
 Run `yandex --help` for the full text.
 
 ## Archive options
@@ -37,7 +38,8 @@ Run `yandex --help` for the full text.
 | Option | Description |
 | --- | --- |
 | `--render-existing` | Rebuild `index.html` from `index.json`, without network access. |
-| `--serve` | Serve the gallery on `127.0.0.1` with management actions. |
+| `--serve` | Serve the galleries in `--output` in the browser: create, browse, and curate. |
+| `--bind <IP>` | Address for `--serve` to listen on (default `127.0.0.1`; `0.0.0.0` in a container). |
 | `--port <N>` | Port for `--serve` (default 8787; 0 picks a free port). |
 
 ## Report

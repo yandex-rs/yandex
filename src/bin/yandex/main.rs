@@ -63,9 +63,12 @@ struct Cli {
     /// Override offline = true from a TOML configuration.
     #[arg(long)]
     no_offline: bool,
-    /// Serve the gallery locally to move, delete, and find similar images (127.0.0.1 only).
+    /// Serve a folder of galleries in the browser: create, browse, move, delete, find similar.
     #[arg(long, conflicts_with_all = ["input", "similar_to", "render_existing", "from_html"])]
     serve: bool,
+    /// Address for --serve to listen on (default: 127.0.0.1; use 0.0.0.0 in a container).
+    #[arg(long, value_name = "IP")]
+    bind: Option<std::net::IpAddr>,
     /// Port for --serve (default: 8787; 0 picks a free port).
     #[arg(long)]
     port: Option<u16>,
@@ -183,6 +186,7 @@ fn handle_ctrl_c(interrupt: Interrupt) {
 // clap counts a boolean flag as always present, so `requires = "serve"` cannot express this.
 fn check_flags(cli: &Cli) -> Result<()> {
     anyhow::ensure!(cli.serve || cli.port.is_none(), "--port requires --serve");
+    anyhow::ensure!(cli.serve || cli.bind.is_none(), "--bind requires --serve");
     Ok(())
 }
 
@@ -200,10 +204,22 @@ fn run(mut cli: Cli) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     if cli.serve {
-        yandex::serve(&config, cli.port.unwrap_or(DEFAULT_PORT), |url| {
-            eprintln!("yandex: serving {} at {url}", config.output.display());
+        // Every change is already on disk, so Ctrl+C or `docker stop` can exit at once.
+        let _ = ctrlc::set_handler(|| {
+            eprintln!("\nyandex: server stopped");
+            std::process::exit(0);
+        });
+        let bind = std::net::SocketAddr::new(
+            cli.bind.unwrap_or(std::net::Ipv4Addr::LOCALHOST.into()),
+            cli.port.unwrap_or(DEFAULT_PORT),
+        );
+        yandex::serve(&config, bind, |url| {
             eprintln!(
-                "yandex: open it in your browser to move or delete images; press Ctrl+C to stop"
+                "yandex: serving the galleries in {} at {url}",
+                config.output.display()
+            );
+            eprintln!(
+                "yandex: open it in a browser to create, browse, and curate galleries; press Ctrl+C to stop"
             );
         })?;
         return Ok(ExitCode::SUCCESS);
@@ -340,7 +356,10 @@ mod tests {
         assert!(Cli::try_parse_from(["yandex", "--serve", "query"]).is_err());
         let port_only = Cli::try_parse_from(["yandex", "query", "--port", "1"]).unwrap();
         assert!(check_flags(&port_only).is_err());
-        let served = Cli::try_parse_from(["yandex", "--serve", "--port", "0"]).unwrap();
+        let bind_only = Cli::try_parse_from(["yandex", "query", "--bind", "0.0.0.0"]).unwrap();
+        assert!(check_flags(&bind_only).is_err());
+        let served =
+            Cli::try_parse_from(["yandex", "--serve", "--port", "0", "--bind", "0.0.0.0"]).unwrap();
         assert!(check_flags(&served).is_ok());
     }
 

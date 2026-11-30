@@ -23,12 +23,13 @@ use self::{
     durable::{
         ensure_directory, lock_archive, remove_stale_staging, store_original, sync_directory,
     },
-    gallery::{page_json, write_html},
+    gallery::{page_json, summary, write_html},
     index::{Alias, Entry, Index, read_index, write_index},
     media::extension,
 };
 
 pub use self::{
+    gallery::Summary,
     manage::Manage,
     media::{FileRules, ImageType, Inspection, inspect},
 };
@@ -314,6 +315,11 @@ impl Archive {
     /// locking, so it also works while a run is adding images.
     pub fn gallery_data(dir: &Path) -> Result<String> {
         page_json(dir, &read_index(dir)?)
+    }
+
+    /// Counts and a cover image for a library listing. Reads without locking.
+    pub fn summary(dir: &Path) -> Result<Summary> {
+        Ok(summary(dir, &read_index(dir)?))
     }
 
     /// Rebuild the offline viewer without contacting the source.

@@ -65,3 +65,9 @@ select {
 .filter-chip svg { width: 16px; height: 16px; }
 #similar-filter-clear { width: 26px; height: 26px; border-radius: 6px; }
 #similar-filter-clear:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.back-link {
+  display: inline-flex; align-items: center; gap: 2px; margin: 0 0 2px -4px;
+  color: var(--muted); font-size: 13px; text-decoration: none;
+}
+.back-link:hover { color: var(--text); }
+.back-link svg { width: 16px; height: 16px; }

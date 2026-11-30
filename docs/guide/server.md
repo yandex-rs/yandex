@@ -1,32 +1,60 @@
 # Local server
 
-The offline gallery is read-only. To curate from the browser, serve the
-archive locally:
+The offline gallery is read-only. To create galleries and curate them from the
+browser, serve a folder:
 
 ```sh
-yandex --serve --output nature            # http://127.0.0.1:8787/
-yandex --serve --output nature --port 0   # any free port
+yandex --serve --output galleries            # http://localhost:8787/
+yandex --serve --output galleries --port 0   # any free port
 ```
 
-Open the printed address. The viewer then offers more actions.
+The folder is created if it does not exist. Open the printed address.
+
+## Galleries
+
+The home page lists every gallery in the folder: each subfolder that contains
+an archive, and the folder itself if it is one. Cards show a cover image, the
+number of images, and when the gallery last changed. Click a card to open the
+gallery; **All galleries** in its header brings you back.
+
+### Create a gallery
+
+Choose **New gallery**, then enter:
+
+- **Search** — search text, or a Yandex Images search, viewer, or
+  similar-results URL (see [Choose an input](./inputs)).
+- **Folder name** — optional. By default it is made from the search, such as
+  `red-fox`; a number is added if the folder already exists.
+- **Result pages** and **Images, at most** — the same limits as `--max-pages`
+  and `--limit`.
+
+The new gallery opens right away and fills up while the search runs. A
+progress card shows the page and counts, with a **Stop** button. The same
+progress appears on the gallery’s card on the home page.
 
 ## Find similar images
 
-Opens a small dialog for the number of result pages and the maximum number of
-new images, then searches Yandex in the background, like
-[`--similar-to`](./similar-images#from-the-command-line). The dialog remembers
-your last values.
+In a gallery, open an image and choose **Find similar images**, or press
+<kbd>↓</kbd> on an image that has no similar images yet. Pick the number
+of result pages and the maximum number of new images. The dialog remembers your
+last values. Results are merged into the page as they arrive: **Show** opens the
+similar images found so far, and the list grows while you browse. See
+[Similar images](./similar-images).
 
-A progress card shows the current page, how many originals were checked, and
-how many are new:
+One search runs at a time, across all galleries.
 
-- New images are merged into the page as they arrive. **Show** opens the
-  similar images found so far, and the list grows while you browse.
-- **Stop** ends the search after the current download.
-- If Yandex asks for verification, the card links to the verification page.
+## Stop a search
 
-One search runs at a time. Searches use the settings from `--config` when you
-pass it to `--serve` (domain, file rules, evaluation, request delay).
+**Stop** asks the search to end after the current download. The card shows
+**Stopping…** right away, then **Stopped** with what was found; everything
+saved so far is kept.
+
+## If Yandex asks for a CAPTCHA
+
+The card says **Yandex wants a CAPTCHA** and offers **Open CAPTCHA**. Solve it in
+the browser, then start the search again. The server uses its own connection,
+so Yandex may still ask for a while; if it does, wait a few minutes. Galleries
+and images found before the CAPTCHA are kept.
 
 ## Move or delete
 
@@ -38,13 +66,25 @@ pass it to `--serve` (domain, file rules, evaluation, request delay).
 
 `index.html` on disk is updated too, so the offline copy stays current.
 
+## Settings
+
+Searches use the settings of the server: pass `--config settings.toml` to
+`--serve` to set the domain, file rules, evaluation, or request delay. The
+result-page and image limits come from the dialogs.
+
 ## Security
 
-- The server listens on `127.0.0.1` only and rejects other `Host` names.
-- It serves only the archive’s own files.
-- Changes require a token that only the page it served receives. These buttons
+- By default the server listens on `127.0.0.1` only. `--bind 0.0.0.0` listens
+  on every interface; use it [in a container](./docker), and publish the port on
+  `127.0.0.1`.
+- Requests must use `localhost`, a loopback address, or the exact bind address
+  as their host name, which blocks DNS-rebinding pages.
+- Only archive files are served, and folder names are limited to one plain path
+  segment.
+- Changes need a token that only pages from this server receive. These buttons
   never appear when `index.html` is opened from disk.
 - A change is refused while another run is writing to the same archive; try
   again when it ends.
 
-Press Ctrl+C to stop the server.
+Anyone who can reach the port can use the server, so do not expose it to other
+machines. Press Ctrl+C to stop it.

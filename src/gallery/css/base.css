@@ -16,3 +16,13 @@ kbd {
 
 /* Keep the page behind an open dialog still, without its scrollbar. */
 html:has(dialog[open]) { overflow: hidden; }
+
+/* Pill buttons */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 9px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface); white-space: nowrap;
+}
+.chip svg { width: 16px; height: 16px; }
+.chip:hover { background: var(--surface-2); }
+.chip-accent { border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.chip-accent:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }

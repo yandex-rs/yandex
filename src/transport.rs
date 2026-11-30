@@ -130,6 +130,9 @@ pub(super) struct Http {
 
 impl Http {
     pub(super) fn new(config: &Config) -> Result<Self> {
+        // reqwest uses the process-wide rustls provider; ring is the only one
+        // compiled in. Installing it again (another client) is harmless.
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let build = |kind: RequestKind| {
             Client::builder()
                 .timeout(config.timeout())

@@ -59,10 +59,20 @@ Gallery  file:///Users/you/nature/index.html
 When stdout is redirected, or with `--json`, the same report is printed as
 JSON. See [Command line](../reference/cli#report) for its fields.
 
+## Prefer the browser?
+
+Serve a folder and create galleries from a search box instead:
+
+```sh
+yandex --serve --output galleries   # then open http://localhost:8787/
+```
+
+Or run the same server with [Docker](./docker), without installing Rust.
+
 ## Next steps
 
 - Archive a URL instead of a query: [Choose an input](./inputs).
 - Raise the limits, resume, or stop early: [Runs, limits, and resuming](./runs).
 - Explore results visually: [Offline gallery](./gallery) and
   [Similar images](./similar-images).
-- Curate from the browser: [Local server](./server).
+- Create and curate galleries from the browser: [Local server](./server).

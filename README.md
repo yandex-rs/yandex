@@ -32,10 +32,20 @@ yandex "Macro photography nature" --output nature --offline --progress
 open nature/index.html          # or double-click it
 ```
 
-To move, delete, or find similar images from the browser, serve the archive:
+Or do it all in the browser: serve a folder, create galleries from a search
+box, and curate them:
 
 ```sh
-yandex --serve --output nature  # http://127.0.0.1:8787/
+yandex --serve --output galleries   # http://localhost:8787/
+```
+
+### Docker
+
+A ~12 MB Alpine image runs the same server, for `linux/amd64` and
+`linux/arm64`:
+
+```sh
+docker run --rm -p 127.0.0.1:8787:8787 -v "$PWD/galleries:/data" ghcr.io/yandex-rs/yandex
 ```
 
 ## Highlights
@@ -48,7 +58,8 @@ yandex --serve --output nature  # http://127.0.0.1:8787/
   <kbd>↓</kbd> to explore them, and again for *their* similar images.
 - **Safe to stop.** Every image is checkpointed. Press Ctrl+C and the index and
   gallery are saved; rerun to continue.
-- **Local server.** `--serve` adds moving, deleting, and background
+- **Runs in the browser.** `--serve` (or the Docker image) adds a home page of
+  galleries: create new ones from a search, move and delete images, and run
   similar-image searches whose results appear while they run.
 - **Private.** Reads no browser cookies, loads no remote resources, and model
   evaluation is strictly opt-in.
@@ -65,7 +76,8 @@ yandex --serve --output nature  # http://127.0.0.1:8787/
 | Settings files and file rules | [Configuration](https://yandex-rs.github.io/yandex/guide/configuration) |
 | Grid, viewer, keyboard, themes | [Offline gallery](https://yandex-rs.github.io/yandex/guide/gallery) |
 | Finding and browsing similar images | [Similar images](https://yandex-rs.github.io/yandex/guide/similar-images) |
-| Move, delete, and search from the browser | [Local server](https://yandex-rs.github.io/yandex/guide/server) |
+| Create galleries, move, delete, and search from the browser | [Local server](https://yandex-rs.github.io/yandex/guide/server) |
+| The container image and its options | [Docker](https://yandex-rs.github.io/yandex/guide/docker) |
 | CAPTCHAs and importing saved pages | [Verification challenges](https://yandex-rs.github.io/yandex/guide/verification) |
 | Optional OpenRouter or OpenAI checks | [Model evaluation](https://yandex-rs.github.io/yandex/guide/evaluation) |
 | Every flag, the report, exit codes | [Command line](https://yandex-rs.github.io/yandex/reference/cli) |

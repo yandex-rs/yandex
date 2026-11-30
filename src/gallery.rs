@@ -26,15 +26,31 @@ const STYLE: &str = concat!(
     include_str!("gallery/css/dialogs.css"),
     include_str!("gallery/css/responsive.css"),
 );
+/// Styles shared with the library page served by `yandex --serve`.
+pub(crate) const SHARED_STYLE: &str = concat!(
+    include_str!("gallery/css/tokens.css"),
+    include_str!("gallery/css/base.css"),
+    include_str!("gallery/css/header.css"),
+    include_str!("gallery/css/dialogs.css"),
+);
+/// Scripts shared with the library page: helpers and the theme switch.
+pub(crate) const SHARED_SCRIPT: &str = concat!(
+    include_str!("gallery/js/util.js"),
+    include_str!("gallery/js/theme.js"),
+);
 const SCRIPT: &str = concat!(
     "(() => {\n'use strict';\n",
-    include_str!("gallery/js/core.js"),
+    include_str!("gallery/js/util.js"),
+    include_str!("gallery/js/data.js"),
     include_str!("gallery/js/theme.js"),
     include_str!("gallery/js/filters.js"),
     include_str!("gallery/js/grid.js"),
     include_str!("gallery/js/router.js"),
     include_str!("gallery/js/viewer.js"),
     include_str!("gallery/js/server.js"),
+    include_str!("gallery/js/similar.js"),
+    include_str!("gallery/js/jobs.js"),
+    include_str!("gallery/js/actions.js"),
     include_str!("gallery/js/main.js"),
     "})();\n",
 );
@@ -82,12 +98,8 @@ pub(crate) fn similar_command(id: &str) -> String {
 
 pub(crate) fn render(page: &Page<'_>) -> anyhow::Result<String> {
     let script = SCRIPT.replace("\r\n", "\n");
-    let script_hash = STANDARD.encode(Sha256::digest(script.as_bytes()));
-    let query = Url::parse(page.source).ok().and_then(|url| {
-        url.query_pairs()
-            .find(|(key, value)| key == "text" && !value.trim().is_empty())
-            .map(|(_, text)| text.trim().chars().take(120).collect::<String>())
-    });
+    let script_hash = script_hash(&script);
+    let query = query_title(page.source);
     let title = escape(query.as_deref().unwrap_or("Image archive"));
     let document_title = if query.is_some() {
         format!("{title} · Image archive")
@@ -96,15 +108,8 @@ pub(crate) fn render(page: &Page<'_>) -> anyhow::Result<String> {
     };
     let data = script_safe_json(&serde_json::to_string(page)?);
     let favicon = favicon();
-    let mut html = String::with_capacity(TEMPLATE.len() + STYLE.len() + script.len() + data.len());
-    let mut rest = TEMPLATE;
-    while let Some(start) = rest.find("{{") {
-        let (before, after) = rest.split_at(start);
-        let end = after
-            .find("}}")
-            .ok_or_else(|| anyhow::anyhow!("unterminated gallery placeholder"))?;
-        html.push_str(before);
-        html.push_str(match &after[2..end] {
+    fill(TEMPLATE, |key| {
+        Some(match key {
             "document_title" => &document_title,
             "title" => &title,
             "style" => STYLE,
@@ -112,8 +117,40 @@ pub(crate) fn render(page: &Page<'_>) -> anyhow::Result<String> {
             "script_hash" => &script_hash,
             "data" => &data,
             "favicon" => &favicon,
-            other => anyhow::bail!("unknown gallery placeholder {other}"),
-        });
+            _ => return None,
+        })
+    })
+}
+
+/// The search text of a Yandex results URL, used as a gallery title.
+pub(crate) fn query_title(source: &str) -> Option<String> {
+    Url::parse(source).ok().and_then(|url| {
+        url.query_pairs()
+            .find(|(key, value)| key == "text" && !value.trim().is_empty())
+            .map(|(_, text)| text.trim().chars().take(120).collect())
+    })
+}
+
+/// The CSP hash for an inline script.
+pub(crate) fn script_hash(script: &str) -> String {
+    STANDARD.encode(Sha256::digest(script.as_bytes()))
+}
+
+/// Replace each `{{key}}` in a template with `value(key)`.
+pub(crate) fn fill<'a>(
+    template: &str,
+    value: impl Fn(&str) -> Option<&'a str>,
+) -> anyhow::Result<String> {
+    let mut html = String::with_capacity(template.len() * 2);
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        let (before, after) = rest.split_at(start);
+        let end = after
+            .find("}}")
+            .ok_or_else(|| anyhow::anyhow!("unterminated template placeholder"))?;
+        let key = &after[2..end];
+        html.push_str(before);
+        html.push_str(value(key).ok_or_else(|| anyhow::anyhow!("unknown placeholder {key}"))?);
         rest = &after[end + 2..];
     }
     html.push_str(rest);
@@ -121,7 +158,7 @@ pub(crate) fn render(page: &Page<'_>) -> anyhow::Result<String> {
 }
 
 /// The project logo as an attribute-safe SVG data URI.
-fn favicon() -> String {
+pub(crate) fn favicon() -> String {
     let svg: String = LOGO
         .lines()
         .map(str::trim)
@@ -134,7 +171,7 @@ fn favicon() -> String {
     format!("data:image/svg+xml,{svg}")
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for c in text.chars() {
         match c {

@@ -187,7 +187,11 @@ const move = step => goTo(level().index + step);
 function goDown() {
   const item = current();
   const related = children(item);
-  if (!related.length) return;
+  if (!related.length) {
+    // Nothing to open yet: offer to search for them (needs the server).
+    openSimilarDialog(item);
+    return;
+  }
   navigate({ image: related[0].id, via: [...via(), item.id] }, { push: true, down: true });
 }
 
