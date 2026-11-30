@@ -1,5 +1,5 @@
-// "Search by image": pick or drop a picture, upload it to `yandex --serve`, and
-// find similar images. The library page puts it in a new gallery; a gallery
+// "Search by image": pick or drop a picture, or give a picture's web address,
+// and find similar images. The library page puts it in a new gallery; a gallery
 // adds it to itself. The dialog is built here so both pages share it.
 const UPLOAD_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp'];
 const UPLOAD_SETTINGS = 'yandex-gallery:upload-settings';
@@ -33,6 +33,7 @@ function buildUploadDialog(newGallery) {
     return [element('label', { className: props.type === 'number' ? 'field' : 'field field-wide' },
       element('span', { textContent: label }), control), control];
   };
+  const [addressField, address] = field('Or the picture’s web address', { type: 'url', placeholder: 'https://…', autocomplete: 'off', spellcheck: false, inputmode: 'url' });
   const [nameField, name] = field('Folder name (optional)', { type: 'text', placeholder: 'Made from the file name', autocomplete: 'off', spellcheck: false });
   const [pagesField, pages] = field('Result pages', { type: 'number', min: 1, max: 1000, step: 1, inputmode: 'numeric' });
   const [limitField, limit] = field('Images, at most', { type: 'number', min: 1, max: 100000, step: 1, inputmode: 'numeric' });
@@ -48,7 +49,7 @@ function buildUploadDialog(newGallery) {
           ? 'Upload a picture to find similar images. They go into a new gallery.'
           : 'Upload a picture to find similar images. It is added to this gallery with its results.',
       })),
-    drop, newGallery ? nameField : null, pagesField, limitField, error,
+    drop, addressField, newGallery ? nameField : null, pagesField, limitField, error,
     element('div', { className: 'sheet-actions' }, cancel, submit));
   const dialog = element('dialog', { className: 'sheet' }, form);
   dialog.setAttribute('aria-labelledby', 'upload-title');
@@ -66,6 +67,10 @@ function buildUploadDialog(newGallery) {
     drop.classList.remove('dragging');
     chooseFile(event.dataTransfer.files[0]);
   });
+  // An address and a chosen file are alternatives: typing one drops the other.
+  address.addEventListener('input', () => {
+    if (address.value.trim()) clearFile();
+  });
   form.addEventListener('input', () => {
     error.hidden = true;
   });
@@ -81,7 +86,7 @@ function buildUploadDialog(newGallery) {
     event.preventDefault();
     sendUpload();
   });
-  return { dialog, input, picture, hint, name, pages, limit, error, submit };
+  return { dialog, input, picture, hint, address, name, pages, limit, error, submit };
 }
 
 function showUploadError(message) {
@@ -89,8 +94,19 @@ function showUploadError(message) {
   upload.dialog.error.hidden = false;
 }
 
+function clearFile() {
+  const { input, picture, hint } = upload.dialog;
+  upload.file = null;
+  input.value = '';
+  picture.hidden = true;
+  picture.removeAttribute('src');
+  hint.textContent = 'Choose a picture or drop it here';
+  if (upload.preview) URL.revokeObjectURL(upload.preview);
+  upload.preview = null;
+}
+
 function chooseFile(file) {
-  const { picture, hint, error } = upload.dialog;
+  const { picture, hint, error, address } = upload.dialog;
   error.hidden = true;
   if (!file) return;
   if (!UPLOAD_TYPES.includes(file.type)) {
@@ -101,6 +117,7 @@ function chooseFile(file) {
     showUploadError(`The picture is larger than ${formatBytes(upload.options.maxBytes)}.`);
     return;
   }
+  address.value = '';
   upload.file = file;
   if (upload.preview) URL.revokeObjectURL(upload.preview);
   upload.preview = URL.createObjectURL(file);
@@ -111,14 +128,11 @@ function chooseFile(file) {
 
 function openUpload(file) {
   if (!upload) return;
-  const { dialog, input, picture, hint, name, pages, limit, error, submit } = upload.dialog;
+  const { dialog, address, name, pages, limit, error, submit } = upload.dialog;
   const saved = stored.get(UPLOAD_SETTINGS);
   const defaults = upload.options.defaults();
-  upload.file = null;
-  input.value = '';
-  picture.hidden = true;
-  picture.removeAttribute('src');
-  hint.textContent = 'Choose a picture or drop it here';
+  clearFile();
+  address.value = '';
   name.value = '';
   pages.value = saved?.max_pages || defaults.max_pages;
   limit.value = saved?.limit || defaults.limit;
@@ -127,28 +141,40 @@ function openUpload(file) {
   submit.textContent = 'Upload and search';
   if (!dialog.open) dialog.showModal();
   if (file) chooseFile(file);
-  else submit.focus();
+  else address.focus();
 }
 
 async function sendUpload() {
-  const { dialog, name, pages, limit, submit } = upload.dialog;
+  const { dialog, address, name, pages, limit, submit } = upload.dialog;
   try {
-    if (!upload.file) throw new Error('Choose a picture first.');
+    const link = address.value.trim();
+    if (!link && !upload.file) throw new Error('Choose a picture or enter its web address first.');
+    if (link && !/^https?:\/\/\S+$/i.test(link)) {
+      throw new Error('Enter a web address that starts with http:// or https://.');
+    }
     const settings = {
       max_pages: wholeNumber(pages, 'Result pages'),
       limit: wholeNumber(limit, 'Images'),
     };
     stored.set(UPLOAD_SETTINGS, settings);
-    const params = new URLSearchParams({ file_name: upload.file.name, ...settings });
-    if (upload.options.newGallery && name.value.trim()) params.set('name', name.value.trim());
+    const folder = upload.options.newGallery ? name.value.trim() : '';
+    const headers = { 'X-Archive-Token': serverToken };
+    let url;
+    let init;
+    if (link) {
+      const body = { url: link, ...settings };
+      if (folder) body.name = folder;
+      url = `${upload.options.endpoint}/url`;
+      init = { headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    } else {
+      const params = new URLSearchParams({ file_name: upload.file.name, ...settings });
+      if (folder) params.set('name', folder);
+      url = `${upload.options.endpoint}?${params}`;
+      init = { headers: { ...headers, 'Content-Type': upload.file.type }, body: upload.file };
+    }
     submit.disabled = true;
-    submit.textContent = 'Uploading…';
-    const response = await fetch(`${upload.options.endpoint}?${params}`, {
-      method: 'POST',
-      headers: { 'X-Archive-Token': serverToken, 'Content-Type': upload.file.type },
-      body: upload.file,
-      cache: 'no-store',
-    });
+    submit.textContent = link ? 'Downloading…' : 'Uploading…';
+    const response = await fetch(url, { method: 'POST', cache: 'no-store', ...init });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || `The server answered ${response.status}.`);
     dialog.close();

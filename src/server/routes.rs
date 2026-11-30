@@ -1,10 +1,12 @@
 //! Request handlers: the library API at `/api/`, and each gallery at `/g/<name>/`.
 
-use std::{fs, path::Path};
+use std::{collections::HashMap, fs, path::Path};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
+use percent_encoding::percent_decode_str;
 use serde::Deserialize;
 use tiny_http::{Method, Request};
+use url::Url;
 
 use super::{
     State,
@@ -14,9 +16,11 @@ use super::{
     jobs::{self, SimilarRequest, Target, Task},
 };
 use crate::{
-    discovery::Source,
+    Config,
+    discovery::{Source, is_http},
     gallery::HTML_NAME,
     storage::{Archive, Manage},
+    transport::{Http, RequestKind, Transport},
 };
 
 const MAX_QUERY: usize = 2000;
@@ -51,6 +55,10 @@ pub(super) fn library_api(state: &State, endpoint: &str, request: &mut Request) 
         (Method::Get, "job") => json(200, &jobs.latest()),
         (Method::Post, "job/stop") => json(200, &serde_json::json!({ "stopping": jobs.stop() })),
         (Method::Post, "uploads") => match start_upload(state, None, request) {
+            Ok(job) => json(202, &job),
+            Err(reply) => reply,
+        },
+        (Method::Post, "uploads/url") => match start_url_upload(state, None, request) {
             Ok(job) => json(202, &job),
             Err(reply) => reply,
         },
@@ -160,6 +168,12 @@ pub(super) fn gallery_route(
             Ok(job) => json(202, &job),
             Err(reply) => reply,
         },
+        (Method::Post, "/api/uploads/url") => {
+            match start_url_upload(state, Some((name, dir)), request) {
+                Ok(job) => json(202, &job),
+                Err(reply) => reply,
+            }
+        }
         (Method::Post, "/api/job/stop") => {
             json(200, &serde_json::json!({ "stopping": jobs.stop() }))
         }
@@ -171,9 +185,24 @@ pub(super) fn gallery_route(
     }
 }
 
-/// "Search by image": store the uploaded picture in a gallery (a new one from
-/// the library page, or the current one) and find images similar to it. The
-/// body is the image itself; options are query parameters.
+/// Options for "Search by image", from the query string or the JSON body.
+#[derive(Default, Deserialize)]
+struct UploadOptions {
+    file_name: Option<String>,
+    name: Option<String>,
+    max_pages: Option<usize>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct UrlUpload {
+    url: String,
+    #[serde(flatten)]
+    options: UploadOptions,
+}
+
+/// "Search by image" from a file: the body is the image itself; options are
+/// query parameters.
 fn start_upload(
     state: &State,
     gallery: Option<(&str, &Path)>,
@@ -183,8 +212,46 @@ fn start_upload(
     if !is_image {
         return Err(text(415, "upload a JPEG, PNG, GIF, WebP, or BMP image"));
     }
-    let options: std::collections::HashMap<String, String> = request
-        .url()
+    let options = query_options(request.url());
+    let bytes = read_body(request, picture_limit(&state.config))?;
+    let file_name = options
+        .file_name
+        .clone()
+        .unwrap_or_else(|| "image".to_owned());
+    store_picture(state, gallery, &options, &bytes, &file_name)
+        .map_err(|error| failure(409, &error))
+}
+
+/// "Search by image" from a web address: the server downloads the picture, as a
+/// browser could not fetch it from another site. The body is JSON.
+fn start_url_upload(
+    state: &State,
+    gallery: Option<(&str, &Path)>,
+    request: &mut Request,
+) -> Result<jobs::Job, Reply> {
+    let upload: UrlUpload = read_json(request)?;
+    let url = Url::parse(upload.url.trim())
+        .ok()
+        .filter(is_http)
+        .ok_or_else(|| {
+            text(
+                400,
+                "enter a web address that starts with http:// or https://",
+            )
+        })?;
+    let file_name = url
+        .path_segments()
+        .and_then(|mut segments| segments.next_back())
+        .map(|segment| percent_decode_str(segment).decode_utf8_lossy().into_owned())
+        .filter(|segment| !segment.is_empty())
+        .unwrap_or_else(|| "image".to_owned());
+    let bytes = fetch_picture(&state.config, &url).map_err(|error| failure(502, &error))?;
+    store_picture(state, gallery, &upload.options, &bytes, &file_name)
+        .map_err(|error| failure(409, &error))
+}
+
+fn query_options(target: &str) -> UploadOptions {
+    let pairs: HashMap<String, String> = target
         .split_once('?')
         .map(|(_, query)| {
             url::form_urlencoded::parse(query.as_bytes())
@@ -192,45 +259,64 @@ fn start_upload(
                 .collect()
         })
         .unwrap_or_default();
-    let number = |key: &str| {
-        options
-            .get(key)
-            .and_then(|value| value.parse::<usize>().ok())
-    };
-    let file_name = options
-        .get("file_name")
-        .map_or("image", String::as_str)
-        .to_owned();
-    let limit = state.config.max_image_mib * 1024 * 1024;
-    let bytes = read_body(request, limit)?;
-    let started = (|| {
-        let target = match gallery {
-            Some((name, dir)) => Target {
-                dir: dir.to_owned(),
-                gallery: name.to_owned(),
-                max_pages: number("max_pages").unwrap_or(state.config.max_pages),
-                limit: number("limit").unwrap_or(state.config.limit),
-            },
-            None => {
-                let stem = file_name
-                    .rsplit_once('.')
-                    .map_or(file_name.as_str(), |(stem, _)| stem);
-                let name = state.library.new_name(
-                    options.get("name").map(String::as_str),
-                    &format!("{stem} similar"),
-                );
-                Target {
-                    dir: state.library.path(&name),
-                    gallery: name,
-                    max_pages: number("max_pages").unwrap_or(state.config.max_pages),
-                    limit: number("limit").unwrap_or(state.config.limit),
-                }
+    let number = |key: &str| pairs.get(key).and_then(|value| value.parse::<usize>().ok());
+    UploadOptions {
+        file_name: pairs.get("file_name").cloned(),
+        name: pairs.get("name").cloned(),
+        max_pages: number("max_pages"),
+        limit: number("limit"),
+    }
+}
+
+/// Download one picture with the same bounded client as the archive's media.
+fn fetch_picture(config: &Config, url: &Url) -> Result<Vec<u8>> {
+    let mut http = Http::new(config)?;
+    let response = http
+        .get(url, picture_limit(config), RequestKind::Original)
+        .context("download the picture")?;
+    response.check().context("download the picture")?;
+    Ok(response.body)
+}
+
+fn picture_limit(config: &Config) -> usize {
+    config.max_image_mib * 1024 * 1024
+}
+
+/// Store the picture in a gallery (a new one from the library page, or the
+/// current one) and start a search for images similar to it.
+fn store_picture(
+    state: &State,
+    gallery: Option<(&str, &Path)>,
+    options: &UploadOptions,
+    bytes: &[u8],
+    file_name: &str,
+) -> Result<jobs::Job> {
+    let max_pages = options.max_pages.unwrap_or(state.config.max_pages);
+    let limit = options.limit.unwrap_or(state.config.limit);
+    let target = match gallery {
+        Some((name, dir)) => Target {
+            dir: dir.to_owned(),
+            gallery: name.to_owned(),
+            max_pages,
+            limit,
+        },
+        None => {
+            let stem = file_name
+                .rsplit_once('.')
+                .map_or(file_name, |(stem, _)| stem);
+            let name = state
+                .library
+                .new_name(options.name.as_deref(), &format!("{stem} similar"));
+            Target {
+                dir: state.library.path(&name),
+                gallery: name,
+                max_pages,
+                limit,
             }
-        };
-        // Check the limits and that no search is running before writing anything.
-        let config = state.jobs.prepare(&state.config, &target)?;
-        let seed = Archive::import_image(&target.dir, &bytes, &file_name, true)?;
-        state.jobs.start(config, target, Task::Similar { seed })
-    })();
-    started.map_err(|error| failure(409, &error))
+        }
+    };
+    // Check the limits and that no search is running before writing anything.
+    let config = state.jobs.prepare(&state.config, &target)?;
+    let seed = Archive::import_image(&target.dir, bytes, file_name, true)?;
+    state.jobs.start(config, target, Task::Similar { seed })
 }

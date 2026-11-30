@@ -25,7 +25,8 @@ Start from a picture on your computer instead of an archived image.
 - **In the browser** (with the [local server](./server)): click the upload icon
   in the upper-right corner, or drop a picture anywhere on the page. On the
   home page the picture starts a new gallery; inside a gallery it is added to
-  that gallery. The gallery opens on your picture while its similar images
+  that gallery. Or type the web address of a picture instead; the local server
+  downloads it. The gallery opens on your picture while its similar images
   arrive.
 - **On the command line:**
 
