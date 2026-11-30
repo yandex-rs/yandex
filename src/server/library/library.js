@@ -146,5 +146,16 @@ newDialog.addEventListener('click', event => {
 
 api('api/status').then(status => {
   defaults = { max_pages: status.max_pages || 2, limit: status.limit || 100 };
+  // An uploaded picture starts a new gallery, which opens on it.
+  enableUpload({
+    button: $('upload'),
+    endpoint: 'api/uploads',
+    newGallery: true,
+    maxBytes: status.max_upload,
+    defaults: () => defaults,
+    onStarted: job => {
+      location.href = `${galleryUrl(job.gallery)}#image=${job.seed}`;
+    },
+  });
 }, () => {});
 refresh();

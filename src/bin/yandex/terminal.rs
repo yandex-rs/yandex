@@ -129,6 +129,10 @@ impl ProgressView {
                     eprintln!("yandex: original {attempt}/{limit}: {label}");
                 }
             }
+            Progress::UploadingImage => self.status("uploading the image to Yandex…"),
+            Progress::UsingReverseSearch => {
+                self.line("no related images from the image viewer; using reverse image search");
+            }
             Progress::PageProcessed {
                 page,
                 originals,

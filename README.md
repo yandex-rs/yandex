@@ -32,8 +32,14 @@ yandex "Macro photography nature" --output nature --offline --progress
 open nature/index.html          # or double-click it
 ```
 
-Or do it all in the browser: serve a folder, create galleries from a search
-box, and curate them:
+Start from a picture on your computer instead:
+
+```sh
+yandex --similar-to-file fox.jpg --output foxes --offline --progress
+```
+
+Or do it all in the browser: serve a folder, create galleries from a search box
+or an uploaded picture, and curate them:
 
 ```sh
 yandex --serve --output galleries   # http://localhost:8787/
@@ -54,8 +60,10 @@ docker run --rm -p 127.0.0.1:8787:8787 -v "$PWD/galleries:/data" ghcr.io/yandex-
   thumbnail is never saved in their place.
 - **Offline gallery.** Justified grid, filters, sorting, a full-screen viewer
   that fits every screen, and light, dark, and system themes.
-- **Similar images.** Find similar images for any archived image, then press
-  <kbd>↓</kbd> to explore them, and again for *their* similar images.
+- **Similar images.** Find similar images for any archived image, or upload a
+  picture of your own, then press <kbd>↓</kbd> to explore them, and again for
+  *their* similar images. Results come from the Yandex image viewer’s related
+  images first, then from reverse image search.
 - **Safe to stop.** Every image is checkpointed. Press Ctrl+C and the index and
   gallery are saved; rerun to continue.
 - **Runs in the browser.** `--serve` (or the Docker image) adds a home page of
@@ -75,7 +83,7 @@ docker run --rm -p 127.0.0.1:8787:8787 -v "$PWD/galleries:/data" ghcr.io/yandex-
 | Progress, Ctrl+C, limits, pagination, resuming | [Runs, limits, and resuming](https://yandex-rs.github.io/yandex/guide/runs) |
 | Settings files and file rules | [Configuration](https://yandex-rs.github.io/yandex/guide/configuration) |
 | Grid, viewer, keyboard, themes | [Offline gallery](https://yandex-rs.github.io/yandex/guide/gallery) |
-| Finding and browsing similar images | [Similar images](https://yandex-rs.github.io/yandex/guide/similar-images) |
+| Similar images, and search by image | [Similar images](https://yandex-rs.github.io/yandex/guide/similar-images) |
 | Create galleries, move, delete, and search from the browser | [Local server](https://yandex-rs.github.io/yandex/guide/server) |
 | The container image and its options | [Docker](https://yandex-rs.github.io/yandex/guide/docker) |
 | CAPTCHAs and importing saved pages | [Verification challenges](https://yandex-rs.github.io/yandex/guide/verification) |

@@ -12,34 +12,24 @@
 mod http;
 mod jobs;
 mod library;
+mod routes;
 
 use std::{
     fs,
     net::{IpAddr, SocketAddr},
-    path::Path,
 };
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow};
 use percent_encoding::percent_decode_str;
-use serde::Deserialize;
-use tiny_http::{Method, Request, Server};
+use tiny_http::{Request, Server};
 
 use self::{
-    http::{
-        Reply, authorized, failure, file, header, host_allowed, inject, json, media, read_json,
-        redirect, respond, text, token,
-    },
-    jobs::{Jobs, SimilarRequest, Target, Task},
+    http::{Reply, authorized, failure, header, host_allowed, redirect, respond, text, token},
+    jobs::Jobs,
     library::Library,
+    routes::{gallery_route, library_api},
 };
-use crate::{
-    Config,
-    discovery::Source,
-    gallery::HTML_NAME,
-    storage::{Archive, Manage},
-};
-
-const MAX_QUERY: usize = 2000;
+use crate::{Config, storage::Archive};
 
 /// Serve the folder `config.output` (created if missing) until the process
 /// ends. Bind to `127.0.0.1` for local use; port 0 picks a free port. `ready`
@@ -140,140 +130,4 @@ fn handle(state: &State, request: &mut Request) -> Reply {
         authorized,
         request,
     )
-}
-
-#[derive(Deserialize)]
-struct NewGallery {
-    query: String,
-    #[serde(default)]
-    name: Option<String>,
-    max_pages: usize,
-    limit: usize,
-}
-
-fn library_api(state: &State, endpoint: &str, request: &mut Request) -> Reply {
-    let State {
-        library,
-        config,
-        jobs,
-        ..
-    } = state;
-    match (request.method(), endpoint) {
-        (Method::Get, "status") => json(
-            200,
-            &serde_json::json!({ "ok": true, "max_pages": config.max_pages, "limit": config.limit }),
-        ),
-        (Method::Get, "galleries") => json(200, &library.galleries()),
-        (Method::Get, "job") => json(200, &jobs.latest()),
-        (Method::Post, "job/stop") => json(200, &serde_json::json!({ "stopping": jobs.stop() })),
-        (Method::Post, "galleries") => match read_json::<NewGallery>(request) {
-            Ok(request) => match start_gallery(state, request) {
-                Ok(job) => json(202, &job),
-                Err(error) => failure(409, &error),
-            },
-            Err(reply) => reply,
-        },
-        _ => text(404, "not found"),
-    }
-}
-
-fn start_gallery(state: &State, request: NewGallery) -> Result<jobs::Job> {
-    let query = request.query.trim().to_owned();
-    ensure!(
-        !query.is_empty(),
-        "enter a search query or a Yandex Images URL"
-    );
-    ensure!(query.chars().count() <= MAX_QUERY, "the query is too long");
-    let source = Source::parse(&query, &state.config.domain, &state.config.search.query())?;
-    let name = state.library.new_name(request.name.as_deref(), &query);
-    let target = Target {
-        dir: state.library.path(&name),
-        gallery: name,
-        max_pages: request.max_pages,
-        limit: request.limit,
-    };
-    let config = state.jobs.prepare(&state.config, &target)?;
-    // Create the archive now, so its gallery page exists as soon as this returns.
-    drop(Archive::open(&target.dir, &source.url, true)?);
-    state.jobs.start(config, target, Task::Search { query })
-}
-
-#[derive(Deserialize)]
-struct ManageRequest {
-    id: String,
-    action: Manage,
-}
-
-fn gallery_route(
-    state: &State,
-    name: &str,
-    dir: &Path,
-    path: &str,
-    authorized: bool,
-    request: &mut Request,
-) -> Reply {
-    let State {
-        token,
-        config,
-        jobs,
-        ..
-    } = state;
-    let method = request.method().clone();
-    if path.starts_with("/api/") && !authorized {
-        return text(403, "missing or invalid token");
-    }
-    match (method, path) {
-        (Method::Get, "/" | "/index.html") => match fs::read_to_string(dir.join(HTML_NAME)) {
-            Ok(html) => respond(200, "text/html; charset=utf-8", inject(&html, token)),
-            Err(_) => text(404, "index.html is missing; run yandex --render-existing"),
-        },
-        (Method::Get, "/index.json") => file(dir, "index.json", "application/json"),
-        (Method::Get, "/api/status") => json(
-            200,
-            &serde_json::json!({
-                "ok": true,
-                "gallery": name,
-                "max_pages": config.max_pages,
-                "limit": config.limit,
-            }),
-        ),
-        (Method::Get, "/api/job") => json(200, &jobs.latest()),
-        (Method::Get, "/api/data") => match Archive::gallery_data(dir) {
-            Ok(data) => respond(200, "application/json", data),
-            Err(error) => failure(500, &error),
-        },
-        (Method::Post, "/api/manage") => match read_json::<ManageRequest>(request) {
-            Ok(parsed) => match Archive::manage(dir, &parsed.id, parsed.action) {
-                Ok(state) => json(200, &state),
-                Err(error) => failure(409, &error),
-            },
-            Err(reply) => reply,
-        },
-        (Method::Post, "/api/similar") => match read_json::<SimilarRequest>(request) {
-            Ok(parsed) => {
-                let target = Target {
-                    dir: dir.to_owned(),
-                    gallery: name.to_owned(),
-                    max_pages: parsed.max_pages,
-                    limit: parsed.limit,
-                };
-                let started = jobs.prepare(config, &target).and_then(|config| {
-                    jobs.start(config, target, Task::Similar { seed: parsed.id })
-                });
-                match started {
-                    Ok(job) => json(202, &job),
-                    Err(error) => failure(409, &error),
-                }
-            }
-            Err(reply) => reply,
-        },
-        (Method::Post, "/api/job/stop") => {
-            json(200, &serde_json::json!({ "stopping": jobs.stop() }))
-        }
-        (Method::Get, path) => match media(path) {
-            Some((relative, mime)) => file(dir, relative, mime),
-            None => text(404, "not found"),
-        },
-        _ => text(405, "method not allowed"),
-    }
 }

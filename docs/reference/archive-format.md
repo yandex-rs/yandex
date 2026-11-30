@@ -61,3 +61,7 @@ partial index or image.
 | `similar` | Seed image ID → IDs of its similar images, in discovery order. |
 
 Known URLs, including aliases and discarded entries, are skipped on later runs.
+
+Pictures added with [search by image](../guide/similar-images#search-by-image)
+have the URL `upload:<id>`, a note with the original file name, and, when they
+started the archive, a top-level `source` of `upload:<file name>`.

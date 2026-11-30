@@ -6,7 +6,7 @@ yandex [OPTIONS] [INPUT]
 
 `INPUT` is a text query or a Yandex Images search, viewer, or similar-results
 URL. It is optional with `--similar-to` and `--render-existing`, and not used
-with `--serve`.
+with `--similar-to-file` or `--serve`.
 Run `yandex --help` for the full text.
 
 ## Archive options
@@ -20,6 +20,7 @@ Run `yandex --help` for the full text.
 | `--offline` / `--no-offline` | Build the offline gallery, or override `offline = true` from TOML. |
 | `--config <FILE>` | Read a TOML configuration file. |
 | `--similar-to <IMAGE_ID>` | Archive images similar to an archived image. |
+| `--similar-to-file <FILE>` | Add a picture from your computer and archive images similar to it. |
 | `--from-html <FILE>` | Import one browser-saved results page; `INPUT` is its URL. |
 | `--on-challenge <auto\|prompt\|stop>` | How to handle verification (default `auto`). |
 | `--orientation`, `--kind`, `--color`, `--size`, `--format` | Search hints sent to Yandex. |

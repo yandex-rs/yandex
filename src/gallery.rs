@@ -37,6 +37,7 @@ pub(crate) const SHARED_STYLE: &str = concat!(
 pub(crate) const SHARED_SCRIPT: &str = concat!(
     include_str!("gallery/js/util.js"),
     include_str!("gallery/js/theme.js"),
+    include_str!("gallery/js/upload.js"),
 );
 const SCRIPT: &str = concat!(
     "(() => {\n'use strict';\n",
@@ -47,6 +48,7 @@ const SCRIPT: &str = concat!(
     include_str!("gallery/js/grid.js"),
     include_str!("gallery/js/router.js"),
     include_str!("gallery/js/viewer.js"),
+    include_str!("gallery/js/upload.js"),
     include_str!("gallery/js/server.js"),
     include_str!("gallery/js/similar.js"),
     include_str!("gallery/js/jobs.js"),
@@ -99,7 +101,7 @@ pub(crate) fn similar_command(id: &str) -> String {
 pub(crate) fn render(page: &Page<'_>) -> anyhow::Result<String> {
     let script = SCRIPT.replace("\r\n", "\n");
     let script_hash = script_hash(&script);
-    let query = query_title(page.source);
+    let query = gallery_title(page.source);
     let title = escape(query.as_deref().unwrap_or("Image archive"));
     let document_title = if query.is_some() {
         format!("{title} · Image archive")
@@ -122,7 +124,16 @@ pub(crate) fn render(page: &Page<'_>) -> anyhow::Result<String> {
     })
 }
 
-/// The search text of a Yandex results URL, used as a gallery title.
+/// A gallery's title: the search text, or the name of an uploaded picture.
+pub(crate) fn gallery_title(source: &str) -> Option<String> {
+    query_title(source).or_else(|| {
+        let name = source.strip_prefix("upload:")?;
+        let name = percent_encoding::percent_decode_str(name).decode_utf8_lossy();
+        Some(format!("Similar to {}", name.trim()))
+    })
+}
+
+/// The search text of a Yandex results URL.
 pub(crate) fn query_title(source: &str) -> Option<String> {
     Url::parse(source).ok().and_then(|url| {
         url.query_pairs()

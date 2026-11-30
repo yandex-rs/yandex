@@ -18,22 +18,64 @@ always uses the image on screen, including one you reached through another
 image’s similar results. Run the command from the archive folder, then refresh
 the gallery.
 
+## Search by image
+
+Start from a picture on your computer instead of an archived image.
+
+- **In the browser** (with the [local server](./server)): click the upload icon
+  in the upper-right corner, or drop a picture anywhere on the page. On the
+  home page the picture starts a new gallery; inside a gallery it is added to
+  that gallery. The gallery opens on your picture while its similar images
+  arrive.
+- **On the command line:**
+
+  ```sh
+  yandex --similar-to-file fox.jpg --output foxes --offline --progress
+  ```
+
+The picture is stored in the archive like any other image (as `upload:<id>` in
+the index) and uploaded to Yandex the way the site’s “search by image” form
+does. JPEG, PNG, GIF, WebP, and BMP files up to `max_image_mib` are accepted.
+Later searches for the same picture upload it again, because it has no public
+URL.
+
 ## From the command line
 
 ```sh
 yandex --similar-to IMAGE_ID --output . --offline --progress --max-pages 2 --limit 100
 ```
 
-`IMAGE_ID` is the 64-character SHA-256 shown under **I** in the viewer. The
-command reverse-searches the archived original URL. Results that are already
-in the archive are linked without another download. Add `--config` to reuse your
-file rules.
+`IMAGE_ID` is the 64-character SHA-256 shown under **I** in the viewer. Results
+that are already in the archive are linked without another download. Add
+`--config` to reuse your file rules.
 
-If Yandex cannot reverse-search the original URL, open the dedicated
-similar-results page in a browser and pass its full URL:
+## Where the results come from
+
+1. **The image viewer.** If the image came from a text search, `yandex` opens it
+   the way Yandex does when you click a result on that search page
+   (`img_url=…&rpt=simage&text=…`), and follows the related images shown around
+   and below it, loading more as a browser would while scrolling. These are
+   usually the most relevant results.
+2. **Reverse image search.** For an uploaded picture, the file is uploaded
+   again. Otherwise, if the image has no search text (for example, it
+   was itself found by reverse search), or the viewer shows no related images,
+   `yandex` searches by the image’s URL instead (`/search?url=…`), with the
+   page and image limits that are left. The progress output says when this
+   happens.
+
+The two methods return different images. Similar images found through the
+viewer keep the original search text, so their own similar images use the
+viewer too.
+
+A verification challenge or rate limit stops the search rather than switching
+methods. Pages loaded by the viewer count toward `--max-pages`; the fallback
+always gets at least one page.
+
+To use one specific page, pass its full URL — an image viewer URL copied from
+the browser after clicking a result, or a dedicated similar-results URL:
 
 ```sh
-yandex --similar-to IMAGE_ID '<Yandex similar-results URL>' \
+yandex --similar-to IMAGE_ID '<Yandex viewer or similar-results URL>' \
   --output . --offline --progress
 ```
 

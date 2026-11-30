@@ -32,6 +32,14 @@ The new gallery opens right away and fills up while the search runs. A
 progress card shows the page and counts, with a **Stop** button. The same
 progress appears on the gallery’s card on the home page.
 
+## Search by image
+
+Click the upload icon in the upper-right corner, or drop a picture anywhere on
+the page. Choose the result pages and the maximum number of images; on the home
+page you can also name the new gallery’s folder. The gallery opens on your
+picture, and its similar images appear while the search runs. See
+[Search by image](./similar-images#search-by-image).
+
 ## Find similar images
 
 In a gallery, open an image and choose **Find similar images**, or press

@@ -21,8 +21,8 @@ mod transport;
 
 pub use archive::{
     Challenge, Outcome, Progress, Report, Stop, archive, archive_saved_page,
-    archive_saved_similar_page, archive_similar, archive_with_challenge_retry,
-    archive_with_progress, generate_offline,
+    archive_saved_similar_page, archive_similar, archive_similar_to_file,
+    archive_with_challenge_retry, archive_with_progress, generate_offline,
 };
 pub use config::{Config, Rejection, SearchFilters};
 pub use discovery::SUPPORTED_DOMAINS;

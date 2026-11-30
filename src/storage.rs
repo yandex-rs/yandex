@@ -2,6 +2,7 @@
 
 mod durable;
 mod gallery;
+mod import;
 mod index;
 mod manage;
 mod media;
@@ -58,6 +59,15 @@ impl Disposition {
             Self::Discard => "discard",
         }
     }
+}
+
+/// See [`Archive::seed`].
+pub struct Seed {
+    pub original: Url,
+    pub text: Option<String>,
+    /// The local file, which can be uploaded when the original is not public.
+    pub file: PathBuf,
+    pub mime: String,
 }
 
 /// A resumable archive. Holds an exclusive advisory lock until dropped.
@@ -144,9 +154,21 @@ impl Archive {
     }
 
     pub fn seed_original(dir: &Path, seed: &str) -> Result<Url> {
+        Ok(Self::seed(dir, seed)?.original)
+    }
+
+    /// An archived image to search from: its original URL, and the search
+    /// text of the results page it came from, when there was one.
+    pub fn seed(dir: &Path, seed: &str) -> Result<Seed> {
         let index = read_index(dir).context("read seed from the existing --output archive")?;
         let image = find_seed(dir, &index, seed)?;
-        Url::parse(&image.url).context("invalid original URL for archived seed")
+        let path = local_path(dir, image).context("seed image has no local file")?;
+        Ok(Seed {
+            original: Url::parse(&image.url).context("invalid original URL for archived seed")?,
+            text: crate::gallery::query_title(&image.source),
+            file: dir.join(path),
+            mime: image.mime.clone(),
+        })
     }
 
     pub fn bind_seed(&mut self, seed: &str) -> Result<()> {

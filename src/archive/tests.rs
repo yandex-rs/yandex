@@ -70,6 +70,17 @@ impl MockTransport {
 }
 
 impl Transport for MockTransport {
+    fn post_image(&mut self, url: &Url, image: &[u8], mime: &str) -> Result<Response> {
+        assert!(!image.is_empty());
+        assert!(mime.starts_with("image/"));
+        let next = self
+            .0
+            .pop_front()
+            .unwrap_or_else(|| panic!("unexpected upload: {url}"));
+        assert_eq!(*url, next.requested);
+        Ok(next.response)
+    }
+
     fn get(&mut self, url: &Url, max: usize, kind: RequestKind) -> Result<Response> {
         let listing = kind == RequestKind::Listing;
         let next = self
@@ -784,4 +795,149 @@ fn interruption_stops_before_the_next_download_and_finalizes_the_gallery() {
     let data = crate::gallery::embedded_data(&html);
     assert_eq!(data["live"], false);
     assert_eq!(data["items"].as_array().unwrap().len(), 1);
+}
+
+fn seeded_archive() -> (TempDir, Config, String) {
+    let (temp, config, source) = setup();
+    let original = png(64, 48, [9, 8, 7]);
+    let mut transport = MockTransport::new([
+        page(&source, 0, &[ORIGINAL], None),
+        media(ORIGINAL, &original),
+        page(&source, 1, &[], None),
+    ]);
+    run(&source, &config, None, &mut transport).unwrap();
+    let seed = indexed_entries(&config)[0]["sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (temp, config, seed)
+}
+
+fn similar_run(
+    config: &Config,
+    seed: &str,
+    transport: &mut impl Transport,
+    events: &mut Vec<Progress>,
+) -> Result<Report> {
+    let image = Archive::seed(&config.output, seed).unwrap();
+    super::similar::similar_with_fallback(
+        seed,
+        &image,
+        config,
+        transport,
+        &mut |event| events.push(event),
+        &mut |_| false,
+    )
+}
+
+#[test]
+fn similar_images_come_from_the_viewer_when_it_has_related_results() {
+    let (_temp, config, seed) = seeded_archive();
+    let image = Archive::seed(&config.output, &seed).unwrap();
+    assert_eq!(image.text.as_deref(), Some("macro garden"));
+    let viewer = Source::viewer_for(&image.original, "macro garden", &config.domain).unwrap();
+    let html = format!(
+        r#"<div data-state='{{"initialState":{{"viewer":{{}},"related":{{"data":[{{"origUrl":"{SECOND}"}}]}}}}}}'></div>"#
+    );
+    let mut transport = MockTransport::new([
+        Exchange::ok(viewer.url.clone(), true, html),
+        media(SECOND, &png(32, 32, [1, 1, 1])),
+    ]);
+    let mut events = Vec::new();
+
+    let report = similar_run(&config, &seed, &mut transport, &mut events).unwrap();
+
+    transport.assert_done();
+    assert_eq!(report.saved, 1);
+    assert!(!events.contains(&Progress::UsingReverseSearch));
+    let index = indexed_index(&config);
+    assert_eq!(index["similar"][&seed].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn similar_images_fall_back_to_reverse_search_when_the_viewer_has_none() {
+    let (_temp, config, seed) = seeded_archive();
+    let image = Archive::seed(&config.output, &seed).unwrap();
+    let viewer = Source::viewer_for(&image.original, "macro garden", &config.domain).unwrap();
+    let reverse = Source::similar_for(&image.original, &config.domain).unwrap();
+    let mut transport = MockTransport::new([
+        Exchange::ok(viewer.url.clone(), true, "<html><body></body></html>"),
+        page(&reverse, 0, &[THIRD], None),
+        media(THIRD, &png(30, 20, [2, 2, 2])),
+        page(&reverse, 1, &[], None),
+    ]);
+    let mut events = Vec::new();
+
+    let report = similar_run(&config, &seed, &mut transport, &mut events).unwrap();
+
+    transport.assert_done();
+    assert_eq!(report.saved, 1);
+    assert!(events.contains(&Progress::UsingReverseSearch));
+    let index = indexed_index(&config);
+    assert_eq!(index["similar"][&seed].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_viewer_challenge_stops_without_falling_back() {
+    let (_temp, config, seed) = seeded_archive();
+    let image = Archive::seed(&config.output, &seed).unwrap();
+    let viewer = Source::viewer_for(&image.original, "macro garden", &config.domain).unwrap();
+    let mut transport = MockTransport::new([Exchange::ok(
+        viewer.url.clone(),
+        true,
+        "<form action='/checkcaptcha'></form>",
+    )]);
+    let mut events = Vec::new();
+
+    let error = similar_run(&config, &seed, &mut transport, &mut events).unwrap_err();
+
+    transport.assert_done();
+    assert!(error.is::<Challenge>());
+    assert!(!events.contains(&Progress::UsingReverseSearch));
+}
+
+fn indexed_index(config: &Config) -> Value {
+    serde_json::from_slice(&fs::read(config.output.join("index.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn an_uploaded_picture_is_searched_by_uploading_its_file() {
+    let (_temp, config, _source) = setup();
+    let picture = png(40, 30, [5, 6, 7]);
+    let id = Archive::import_image(&config.output, &picture, "fox.png", true).unwrap();
+    let upload = Source::upload_url(&config.domain).unwrap();
+    // Yandex answers from a regional host; results come from that host.
+    let mut answered = Exchange::ok(
+        upload.clone(),
+        true,
+        r#"{"blocks":[{"params":{"cbirId":"1/AbC","originalImageUrl":"https://avatars.mds.yandex.net/get-images-cbir/1/AbC/orig"}}]}"#,
+    );
+    answered.response.url =
+        Url::parse("https://yandex.kz/images/search?rpt=imageview&format=json").unwrap();
+    let results = Source::uploaded(
+        &answered.response.url,
+        std::str::from_utf8(&answered.response.body).unwrap(),
+    )
+    .unwrap();
+    let mut transport = MockTransport::new([
+        answered,
+        page(&results, 0, &[SECOND], None),
+        media(SECOND, &png(33, 22, [1, 2, 3])),
+        page(&results, 1, &[], None),
+    ]);
+    let mut events = Vec::new();
+
+    let report = similar_run(&config, &id, &mut transport, &mut events).unwrap();
+
+    transport.assert_done();
+    assert_eq!(report.saved, 1);
+    assert!(events.contains(&Progress::UploadingImage));
+    assert!(!events.contains(&Progress::UsingReverseSearch));
+    assert_eq!(
+        indexed_index(&config)["similar"][&id]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }

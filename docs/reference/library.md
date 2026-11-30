@@ -23,7 +23,8 @@ index checkpoints stay on disk if a run stops.
 | `archive(input, &config)` | Archive a query or URL. |
 | `archive_with_progress(input, &config, progress)` | Same, with synchronous `Progress` callbacks. |
 | `archive_with_challenge_retry(input, &config, progress, retry)` | Same, with a callback that decides whether to retry a verification challenge. |
-| `archive_similar(image_id, url, &config, progress, retry)` | Archive images similar to an archived image. |
+| `archive_similar(image_id, url, &config, progress, retry)` | Archive images similar to an archived image: the image viewer’s related images first, then reverse image search. |
+| `archive_similar_to_file(path, &config, progress, retry)` | Add a local picture to the archive and archive images similar to it; returns its image ID with the report. |
 | `archive_saved_page(url, html, &config, progress)` | Import a browser-saved results page. |
 | `archive_saved_similar_page(image_id, url, html, &config, progress)` | Import saved similar results for an archived image. |
 | `generate_offline(dir)` | Rebuild `index.html` from `index.json`. |

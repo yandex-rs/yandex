@@ -1,6 +1,7 @@
 //! Public archive operations and the collection pipeline.
 
 mod pipeline;
+mod similar;
 
 use std::{fs::File, io::Read, path::Path};
 
@@ -9,6 +10,7 @@ use serde::Serialize;
 use url::Url;
 
 use self::pipeline::run;
+pub use self::similar::{archive_similar, archive_similar_to_file};
 use crate::{
     Config,
     discovery::{Mode, Source},
@@ -79,6 +81,23 @@ impl Report {
         } += 1;
     }
 
+    /// Add the counts of a follow-up run; its stop reason wins.
+    fn absorb(&mut self, other: Report) {
+        self.stop = other.stop;
+        self.pages += other.pages;
+        self.attempted += other.attempted;
+        self.saved += other.saved;
+        self.review += other.review;
+        self.discarded += other.discarded;
+        self.duplicates += other.duplicates;
+        self.unavailable += other.unavailable;
+        self.evaluation_failures += other.evaluation_failures;
+        for warning in other.warnings {
+            self.warn(warning);
+        }
+        self.next_page = other.next_page;
+    }
+
     fn warn(&mut self, text: String) {
         if self.warnings.len() < 10 {
             self.warnings.push(text);
@@ -108,6 +127,11 @@ pub enum Progress {
         already_archived: usize,
         attempted: usize,
     },
+    /// The image viewer had no related images, so the run continues with
+    /// reverse image search.
+    UsingReverseSearch,
+    /// The image is being uploaded for a reverse image search.
+    UploadingImage,
     /// An attempted original finished with this outcome.
     OriginalDone {
         attempt: usize,
@@ -191,38 +215,6 @@ pub fn archive_with_challenge_retry(
 ) -> Result<Report> {
     config.validate()?;
     let source = Source::parse(input, &config.domain, &config.search.query())?;
-    archive_source(
-        &source,
-        config,
-        &mut Http::new(config)?,
-        &mut progress,
-        &mut retry,
-    )
-}
-
-/// Archive Yandex similar results into an existing archive and associate them
-/// with the locally retained image identified by its SHA-256 ID. Pass a dedicated
-/// similar-results URL to override the reverse search built from the original URL.
-pub fn archive_similar(
-    image_id: &str,
-    results_url: Option<&str>,
-    config: &Config,
-    mut progress: impl FnMut(Progress),
-    mut retry: impl FnMut(&Challenge) -> bool,
-) -> Result<Report> {
-    config.validate()?;
-    let original = Archive::seed_original(&config.output, image_id)?;
-    let mut source = if let Some(url) = results_url {
-        let source = Source::parse(url, &config.domain, &Default::default())?;
-        anyhow::ensure!(
-            source.mode == Mode::Similar,
-            "expected a dedicated Yandex similar-results URL"
-        );
-        source
-    } else {
-        Source::similar_for(&original, &config.domain)?
-    };
-    source.archive_seed = Some(image_id.to_owned());
     archive_source(
         &source,
         config,

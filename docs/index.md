@@ -29,7 +29,7 @@ features:
     details: One self-contained index.html with a justified grid, filters, sorting, a full-screen viewer, and light and dark themes.
   - icon: <svg viewBox="0 0 24 24"><rect x="4" y="8" width="12" height="12" rx="2"/><path d="M8 4h10a2 2 0 0 1 2 2v10"/></svg>
     title: Similar images, as deep as you like
-    details: Find images similar to any archived one, then press ↓ to explore them, and ↓ again for their similar images.
+    details: Find images similar to any archived one, or to a picture you upload, then press ↓ to explore them, and ↓ again for theirs.
   - icon: <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>
     title: Resumable and safe to stop
     details: Every image is checkpointed. Press Ctrl+C at any time and the index and gallery are saved; rerun to continue.

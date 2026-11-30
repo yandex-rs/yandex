@@ -34,7 +34,7 @@ enum OnChallenge {
 #[command(version, about)]
 struct Cli {
     /// Text query or a Yandex Images search, viewer, or similar-results URL.
-    #[arg(required_unless_present_any = ["render_existing", "similar_to", "serve"])]
+    #[arg(required_unless_present_any = ["render_existing", "similar_to", "similar_to_file", "serve"])]
     input: Option<String>,
     /// Read an explicit TOML configuration file.
     #[arg(long)]
@@ -64,7 +64,7 @@ struct Cli {
     #[arg(long)]
     no_offline: bool,
     /// Serve a folder of galleries in the browser: create, browse, move, delete, find similar.
-    #[arg(long, conflicts_with_all = ["input", "similar_to", "render_existing", "from_html"])]
+    #[arg(long, conflicts_with_all = ["input", "similar_to", "similar_to_file", "render_existing", "from_html"])]
     serve: bool,
     /// Address for --serve to listen on (default: 127.0.0.1; use 0.0.0.0 in a container).
     #[arg(long, value_name = "IP")]
@@ -73,7 +73,7 @@ struct Cli {
     #[arg(long)]
     port: Option<u16>,
     /// Regenerate an existing gallery from its JSON index, without using the network.
-    #[arg(long, conflicts_with_all = ["input", "no_offline", "similar_to"])]
+    #[arg(long, conflicts_with_all = ["input", "no_offline", "similar_to", "similar_to_file"])]
     render_existing: bool,
     /// Import one results page saved as HTML in your browser; INPUT is its final URL.
     #[arg(
@@ -86,6 +86,9 @@ struct Cli {
     /// Archive related images for a local image ID; optionally supply Yandex's similar-results URL.
     #[arg(long, value_name = "IMAGE_ID")]
     similar_to: Option<String>,
+    /// Find images similar to a picture on your computer; it is added to --output.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["input", "similar_to", "from_html"])]
+    similar_to_file: Option<PathBuf>,
     /// How to handle verification during HTTP archiving.
     #[arg(long, value_enum, default_value = "auto")]
     on_challenge: OnChallenge,
@@ -228,6 +231,7 @@ fn run(mut cli: Cli) -> Result<ExitCode> {
     let operation = Operation {
         input: cli.input.as_deref(),
         seed: cli.similar_to.as_deref(),
+        file: cli.similar_to_file.as_deref(),
     };
     let mut view = cli.progress.then(ProgressView::new);
     let progress = |event: Progress| {
@@ -287,6 +291,7 @@ fn run(mut cli: Cli) -> Result<ExitCode> {
 pub(crate) struct Operation<'a> {
     input: Option<&'a str>,
     seed: Option<&'a str>,
+    file: Option<&'a std::path::Path>,
 }
 
 impl Operation<'_> {
@@ -296,7 +301,11 @@ impl Operation<'_> {
         progress: impl FnMut(Progress),
         retry: impl FnMut(&Challenge) -> bool,
     ) -> Result<yandex::Report> {
-        if let Some(seed) = self.seed {
+        if let Some(file) = self.file {
+            let (id, report) = yandex::archive_similar_to_file(file, config, progress, retry)?;
+            eprintln!("yandex: the picture is image {id}");
+            Ok(report)
+        } else if let Some(seed) = self.seed {
             yandex::archive_similar(seed, self.input, config, progress, retry)
         } else {
             yandex::archive_with_challenge_retry(
@@ -361,6 +370,18 @@ mod tests {
         let served =
             Cli::try_parse_from(["yandex", "--serve", "--port", "0", "--bind", "0.0.0.0"]).unwrap();
         assert!(check_flags(&served).is_ok());
+    }
+
+    #[test]
+    fn similar_to_file_needs_no_query_and_excludes_other_inputs() {
+        let args =
+            Cli::try_parse_from(["yandex", "--similar-to-file", "fox.jpg", "-o", "a"]).unwrap();
+        assert_eq!(
+            args.similar_to_file.as_deref(),
+            Some(std::path::Path::new("fox.jpg"))
+        );
+        assert!(Cli::try_parse_from(["yandex", "--similar-to-file", "a.jpg", "query"]).is_err());
+        assert!(Cli::try_parse_from(["yandex", "--similar-to-file", "a.jpg", "--serve"]).is_err());
     }
 
     #[test]

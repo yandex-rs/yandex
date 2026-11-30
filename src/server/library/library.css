@@ -35,7 +35,5 @@ main { padding: 18px max(20px, env(safe-area-inset-right)) 48px max(20px, env(sa
 .library-empty p:first-child { font-size: 18px; font-weight: 600; }
 .library-empty .chip { margin-top: 10px; }
 
-.field-wide { flex-direction: column; align-items: stretch; gap: 6px; }
-.field-wide input { width: 100%; text-align: left; }
 .card-job.failed .card-job-text span { white-space: normal; }
 .card-folder { color: var(--muted); font-weight: 400; }

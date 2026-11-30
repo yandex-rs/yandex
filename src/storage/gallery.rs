@@ -12,7 +12,7 @@ use url::Url;
 
 use serde::Serialize;
 
-use crate::gallery::{HTML_NAME, Item, Page, query_title, render, similar_command};
+use crate::gallery::{HTML_NAME, Item, Page, gallery_title, render, similar_command};
 
 use super::{
     durable::{atomic_write, sync_directory},
@@ -50,8 +50,11 @@ fn build_page<'a>(dir: &Path, index: &'a Index, live: bool) -> Result<Page<'a>> 
         .zip(evaluations)
         .map(|(entry, evaluation)| {
             let path = local_path(dir, entry);
+            // Public originals are searched by URL; uploads by their local file.
             let searchable = path.is_some()
-                && Url::parse(&entry.url).is_ok_and(|url| crate::discovery::is_http(&url));
+                && Url::parse(&entry.url).is_ok_and(|url| {
+                    crate::discovery::is_http(&url) || url.scheme() == super::import::UPLOAD_SCHEME
+                });
             Item {
                 id: &entry.sha256,
                 path,
@@ -134,7 +137,7 @@ pub(super) fn summary(dir: &Path, index: &Index) -> Summary {
         .or_else(|| local.last())
         .map(|(_, path)| (*path).to_owned());
     Summary {
-        title: query_title(&index.source),
+        title: gallery_title(&index.source),
         source: index.source.clone(),
         images: local.len(),
         review: index

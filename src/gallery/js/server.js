@@ -12,6 +12,20 @@ if (serverToken && /^https?:$/.test(location.protocol)) {
     galleryName = status.gallery ?? null;
     $('library-link').hidden = false;
     manageGroup.hidden = false;
+    // Uploads go into this gallery; open the picture while its results arrive.
+    enableUpload({
+      button: $('upload'),
+      endpoint: 'api/uploads',
+      newGallery: false,
+      maxBytes: status.max_upload,
+      defaults: () => serverDefaults,
+      onStarted: async job => {
+        await refreshData();
+        navigate({ image: job.seed, via: [] }, { push: !viewer.open });
+        showJob(job);
+        pollJob();
+      },
+    });
     if (levels.length) render();
     pollJob();
   }, () => {});

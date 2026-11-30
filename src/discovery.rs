@@ -88,6 +88,74 @@ impl Source {
         })
     }
 
+    /// The image viewer that Yandex opens when a result is clicked in a text
+    /// search. Its related-images feed (the images shown around and below the
+    /// selected one) needs the search text; it does not need `pos`.
+    pub fn viewer_for(original: &Url, text: &str, domain: &str) -> Result<Self> {
+        ensure!(
+            is_http(original),
+            "the seed must have a public HTTP(S) original URL"
+        );
+        let text = text.trim();
+        ensure!(!text.is_empty(), "the image viewer needs the search text");
+        let mut source = Self::parse("images", domain, &BTreeMap::new())?;
+        source
+            .url
+            .query_pairs_mut()
+            .clear()
+            .append_pair("img_url", original.as_str())
+            .append_pair("rpt", "simage")
+            .append_pair("text", text);
+        source.mode = Mode::Viewer;
+        Ok(source)
+    }
+
+    /// Where the site's "search by image" form uploads a picture.
+    pub fn upload_url(domain: &str) -> Result<Url> {
+        let mut url = Self::parse("images", domain, &BTreeMap::new())?.url;
+        url.query_pairs_mut()
+            .clear()
+            .append_pair("rpt", "imageview")
+            .append_pair("format", "json")
+            .append_pair(
+                "request",
+                r#"{"blocks":[{"block":"b-page_type_search-by-image__link"}]}"#,
+            );
+        Ok(url)
+    }
+
+    /// The similar-results page for an uploaded picture. The upload response
+    /// names Yandex's stored copy (`cbirId`, `originalImageUrl`); results are
+    /// served by the host that answered, after any regional redirect.
+    pub fn uploaded(response_url: &Url, body: &str) -> Result<Self> {
+        let state: Value =
+            serde_json::from_str(body).context("unrecognized Yandex image upload response")?;
+        let params = state
+            .pointer("/blocks/0/params")
+            .context("Yandex did not accept the uploaded image")?;
+        let cbir_id = params
+            .get("cbirId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .context("Yandex did not return an image ID for the upload")?;
+        let mut url = response_url.clone();
+        url.query_pairs_mut()
+            .clear()
+            .append_pair("cbir_id", cbir_id)
+            .append_pair("rpt", "imageview");
+        if let Some(stored) = params.get("originalImageUrl").and_then(Value::as_str) {
+            url.query_pairs_mut().append_pair("url", stored);
+        }
+        url.query_pairs_mut().append_pair("cbir_page", "similar");
+        let source = Self::parse(url.as_str(), "", &BTreeMap::new())?;
+        ensure!(
+            source.mode == Mode::Similar,
+            "unexpected Yandex upload result"
+        );
+        Ok(source)
+    }
+
+    /// Yandex's reverse image search for an original URL (`/search?url=`).
     pub fn similar_for(original: &Url, domain: &str) -> Result<Self> {
         ensure!(
             is_http(original),
@@ -134,6 +202,18 @@ impl Source {
         Ok(url)
     }
 }
+
+/// The image viewer loaded but offered no related images to follow.
+#[derive(Debug)]
+pub(crate) struct NoRelatedFeed;
+
+impl std::fmt::Display for NoRelatedFeed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Yandex viewer did not expose a related-images feed or related results")
+    }
+}
+
+impl std::error::Error for NoRelatedFeed {}
 
 #[derive(Debug)]
 pub struct Page {
@@ -307,10 +387,9 @@ pub fn parse_page(source: &Source, final_url: &Url, html: &str) -> Result<Page> 
                 }
             }
         }
-        ensure!(
-            page.next.is_some() || !page.originals.is_empty(),
-            "Yandex viewer did not expose a related-images feed or related results"
-        );
+        if page.next.is_none() && page.originals.is_empty() {
+            return Err(NoRelatedFeed.into());
+        }
         return Ok(page);
     }
 
@@ -573,6 +652,69 @@ mod tests {
 
     fn originals(page: &Page) -> Vec<&str> {
         page.originals.iter().map(Url::as_str).collect()
+    }
+
+    #[test]
+    fn upload_response_becomes_a_similar_results_source() {
+        let upload = Source::upload_url("yandex.com").unwrap();
+        let q = query(&upload);
+        assert_eq!(
+            (q["rpt"].as_str(), q["format"].as_str()),
+            ("imageview", "json")
+        );
+        assert!(q["request"].contains("b-page_type_search-by-image__link"));
+
+        // Yandex may answer from a regional host after a 307 redirect.
+        let answered =
+            Url::parse("https://yandex.kz/images/search?rpt=imageview&format=json&lr=162").unwrap();
+        let body = r#"{"cnt":"pageview_candidate","blocks":[{"params":{
+            "originalImageUrl":"https://avatars.mds.yandex.net/get-images-cbir/1/AbC/orig",
+            "cbirId":"1/AbC","bundles":[]},"html":""}]}"#;
+        let source = Source::uploaded(&answered, body).unwrap();
+        assert_eq!(source.mode, Mode::Similar);
+        assert_eq!(source.url.host_str(), Some("yandex.kz"));
+        let q = query(&source.url);
+        assert_eq!(q["cbir_id"], "1/AbC");
+        assert_eq!(q["cbir_page"], "similar");
+        assert!(!q.contains_key("lr"));
+        // The stored copy of the upload is the seed, never a result.
+        let html = r#"<div data-state='{"initialState":{"serpList":{"items":[
+            {"origUrl":"https://avatars.mds.yandex.net/get-images-cbir/1/AbC/orig"},
+            {"origUrl":"https://origin.example/match.jpg"}]}}}'></div>"#;
+        assert_eq!(
+            originals(&parse_page(&source, &source.url, html).unwrap()),
+            ["https://origin.example/match.jpg"]
+        );
+
+        assert!(Source::uploaded(&answered, r#"{"blocks":[]}"#).is_err());
+        assert!(Source::uploaded(&answered, "<html>captcha</html>").is_err());
+    }
+
+    #[test]
+    fn viewer_for_builds_the_clicked_result_viewer() {
+        let original = Url::parse("https://origin.example/seed.jpg?x=1&y=2").unwrap();
+        let viewer = Source::viewer_for(&original, " red fox ", "yandex.com.tr").unwrap();
+        assert_eq!(viewer.mode, Mode::Viewer);
+        assert_eq!(viewer.url.path(), "/gorsel/search");
+        let q = query(&viewer.url);
+        assert_eq!(q["img_url"], original.as_str());
+        assert_eq!(
+            (q["rpt"].as_str(), q["text"].as_str()),
+            ("simage", "red fox")
+        );
+        assert_eq!(
+            Source::parse(viewer.url.as_str(), "yandex.com", &BTreeMap::new())
+                .unwrap()
+                .mode,
+            Mode::Viewer
+        );
+        assert!(Source::viewer_for(&original, "  ", "yandex.com").is_err());
+        let data = Url::parse("data:image/png;base64,AA").unwrap();
+        assert!(Source::viewer_for(&data, "fox", "yandex.com").is_err());
+
+        // A viewer with nothing to follow is a distinct, recoverable outcome.
+        let error = parse_page(&viewer, &viewer.url, "<html></html>").unwrap_err();
+        assert!(error.is::<NoRelatedFeed>());
     }
 
     #[test]

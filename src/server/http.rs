@@ -47,6 +47,22 @@ pub(super) fn authorized(request: &Request, token: &str) -> bool {
     header(request, TOKEN_HEADER).is_some_and(|value| value == token)
 }
 
+/// Read a request body of at most `max` bytes.
+pub(super) fn read_body(request: &mut Request, max: usize) -> Result<Vec<u8>, Reply> {
+    if request.body_length().is_some_and(|length| length > max) {
+        return Err(text(413, "the upload is too large"));
+    }
+    let mut body = Vec::new();
+    let reader = request.as_reader();
+    if reader.take(max as u64 + 1).read_to_end(&mut body).is_err() {
+        return Err(text(400, "could not read the upload"));
+    }
+    if body.len() > max {
+        return Err(text(413, "the upload is too large"));
+    }
+    Ok(body)
+}
+
 pub(super) fn read_json<T: DeserializeOwned>(request: &mut Request) -> Result<T, Reply> {
     let is_json =
         header(request, "Content-Type").is_some_and(|value| value.starts_with("application/json"));

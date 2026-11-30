@@ -50,3 +50,16 @@
 .job-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .job-actions .chip { height: 28px; padding: 0 10px; text-decoration: none; color: inherit; }
 .job[data-state="failed"] .job-text span { white-space: normal; }
+
+/* Text fields and the picture drop zone in dialogs */
+.field-wide { flex-direction: column; align-items: stretch; gap: 6px; }
+.field-wide input { width: 100%; text-align: left; }
+.drop {
+  display: grid; place-items: center; gap: 8px; min-height: 150px; padding: 14px;
+  border: 1.5px dashed var(--line); border-radius: 12px; background: var(--bg);
+  color: var(--muted); text-align: center; cursor: pointer; transition: border-color .15s, color .15s;
+}
+.drop:hover, .drop.dragging { border-color: var(--accent); color: var(--text); }
+.drop:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.drop img { max-width: 100%; max-height: 200px; border-radius: 8px; object-fit: contain; }
+.drop-hint { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
