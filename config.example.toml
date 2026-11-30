@@ -1,0 +1,101 @@
+# Copy this file to settings.toml and pass --config settings.toml.
+# The active settings match the built-in defaults. No config is loaded
+# automatically. Uncomment only the optional settings you want to use.
+
+# Destination directory, relative to the working directory if not absolute.
+output = "yandex-archive"
+# Site for text queries and generated similar searches. Pasted URLs use
+# their own host. Other sites: yandex.ru, yandex.by, yandex.kz, yandex.com.tr,
+# yandex.co.il.
+domain = "yandex.com"
+# New distinct original URLs attempted in one run, not images saved (1–100000).
+limit = 100
+# Maximum results pages per online run (1–1000).
+max_pages = 2
+# Maximum size of a downloaded original, in MiB (1–128).
+max_image_mib = 20
+# HTTP timeout for listing and original requests, in seconds (1–300).
+timeout_secs = 30
+# Minimum interval between archive HTTP request starts, in ms (0–60000).
+request_delay_ms = 500
+# Generate a local HTML gallery. Archiving still uses the network.
+offline = false
+
+# "review" retains the bytes under review/; "discard" only records the decision.
+nonconforming = "review"       # Valid images that fail local [files] rules.
+evaluation_rejected = "review" # Valid model answers that don't meet acceptance.
+evaluation_failed = "review"   # Per-image errors, including invalid answers.
+
+[search]
+# Optional Yandex search hints, all unset by default. These override matching
+# parameters in text-search URLs, not viewer or similar-results URLs.
+# orientation = "vertical" # iorient
+# kind = "photo"           # type
+# color = "orange"         # icolor
+# size = "large"           # isize
+# format = "png"           # itype
+
+[files]
+# Optional inclusive pixel bounds on the decoded original. Each is unset by
+# default; configured dimensions must be positive and min <= max per axis.
+# min_width = 1024
+# max_width = 4096
+# min_height = 768
+# max_height = 4096
+
+# Empty lists accept every supported format/type. Names are case-insensitive.
+# Formats: jpeg/jpg, png (including APNG), gif, webp, bmp, or their image MIME
+# types. "formats" is an alias; use only one spelling.
+allowed_formats = []
+# Types: still or animated, not search categories such as photo.
+# "types" is an alias; use only one spelling.
+allowed_types = []
+
+# Evaluation is OFF while these tables stay commented. Uncomment [evaluation]
+# to opt in, then set any wanted fields below it. An empty table also enables
+# evaluation. The provider receives original image bytes and prompt context and
+# may charge for requests. Share only authorized content and no secrets.
+# [evaluation]
+# provider = "openrouter" # Default; uses OPENROUTER_API_KEY.
+# provider = "openai"     # Alternative; uses OPENAI_API_KEY.
+# Credentials are environment variables; there is no TOML key for them.
+# model = "openai/gpt-4.1-mini" # OpenRouter default; OpenAI uses "gpt-4.1-mini".
+# A custom model must support image input and JSON output in Chat Completions.
+# goal = "A close-up photograph of a wild insect on a flower"
+# If goal is omitted, use the input query text when present, otherwise ask
+# for a clear, identifiable subject. An explicit goal cannot be blank.
+# timeout_secs = 30 # Separate evaluation request timeout (1–300 seconds).
+
+# Preset approach: omit [evaluation.question] and pick at most one preset.
+# preset = "goal_match"   # Default; keep if visible evidence supports the goal.
+# preset = "no_watermark" # Keep if no visible watermark, signature or stock overlay.
+
+# Optional context sent with the prompt. Keys are arbitrary; values are strings.
+# [evaluation.state]
+# collection = "Field macro photography"
+# exclude = "Illustrations and indoor product shots"
+
+# Custom approach: uncomment ONE entire question block below to override the
+# preset. All question types require nonblank instructions and descriptions.
+
+# Binary: match a JSON boolean. "accept" is optional and defaults to true.
+# [evaluation.question]
+# type = "binary"
+# instructions = "Is the primary subject visibly in focus?"
+# criteria = { true = "The subject is sharp.", false = "The subject is blurred or unclear." }
+# accept = true
+
+# Choice: at least two named options; accept one or more exact option keys.
+# [evaluation.question]
+# type = "choice"
+# instructions = "What is the primary visible subject?"
+# criteria = { insect = "An insect is the main subject.", other = "No identifiable insect is the main subject." }
+# accept = ["insect"]
+
+# Score: at least two ordered levels, numbered from 1. Accept scores at or
+# above min_score, which must be between 1 and the number of levels.
+# [evaluation.question]
+# type = "score"
+# instructions = "How useful is this image for identifying the insect?"
+# criteria = ["Not identifiable", "Some diagnostic features visible", "Clear diagnostic features"]
+# min_score = 2
