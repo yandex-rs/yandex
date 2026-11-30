@@ -11,7 +11,7 @@ jobs:
   minimum-rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check the minimum supported Rust version
         run: |
           version="$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "yandex") | .rust_version')"
@@ -24,7 +24,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup update stable && rustup default stable
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --all --check
