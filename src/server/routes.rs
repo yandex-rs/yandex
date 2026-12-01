@@ -41,7 +41,8 @@ pub(super) fn library_api(state: &State, endpoint: &str, request: &mut Request) 
         (Method::Get, "status") => status(state, None),
         (Method::Get, "galleries") => json(200, &library.galleries()),
         (Method::Get, "job") => json(200, &jobs.latest()),
-        (Method::Post, "job/stop") => stop(state),
+        (Method::Get, "jobs") => json(200, &jobs.list()),
+        (Method::Post, "job/stop") => stop(state, request),
         (Method::Post, "uploads") => started(start_upload(state, None, request)),
         (Method::Post, "uploads/url") => started(start_url_upload(state, None, request)),
         (Method::Post, "galleries") => started(
@@ -67,8 +68,21 @@ fn status(state: &State, gallery: Option<&str>) -> Reply {
     )
 }
 
-fn stop(state: &State) -> Reply {
-    json(200, &serde_json::json!({ "stopping": state.jobs.stop() }))
+/// Which job to stop or cancel; without an ID, the running one.
+#[derive(Default, Deserialize)]
+struct StopRequest {
+    #[serde(default)]
+    id: Option<u64>,
+}
+
+fn stop(state: &State, request: &mut Request) -> Reply {
+    match read_json::<StopRequest>(request) {
+        Ok(stop) => json(
+            200,
+            &serde_json::json!({ "stopping": state.jobs.stop(stop.id) }),
+        ),
+        Err(reply) => reply,
+    }
 }
 
 /// `202 Accepted` with the new job, or the reply that explains the refusal.
@@ -130,6 +144,7 @@ pub(super) fn gallery_route(
         (Method::Get, "/index.json") => file(dir, "index.json", "application/json"),
         (Method::Get, "/api/status") => status(state, Some(name)),
         (Method::Get, "/api/job") => json(200, &jobs.latest()),
+        (Method::Get, "/api/jobs") => json(200, &jobs.list()),
         (Method::Get, "/api/data") => match Archive::gallery_data(dir) {
             Ok(data) => respond(200, "application/json", data),
             Err(error) => failure(500, &error),
@@ -160,7 +175,7 @@ pub(super) fn gallery_route(
         (Method::Post, "/api/uploads/url") => {
             started(start_url_upload(state, Some((name, dir)), request))
         }
-        (Method::Post, "/api/job/stop") => stop(state),
+        (Method::Post, "/api/job/stop") => stop(state, request),
         (_, path) if path.starts_with("/api/") => error(404, "not found"),
         (Method::Get, path) => match media(path) {
             Some((relative, mime)) => file(dir, relative, mime),
@@ -300,8 +315,20 @@ fn store_picture(
             }
         }
     };
-    // Check the limits and that no search is running before writing anything.
+    // Check the limits and the queue before writing anything.
     let config = state.jobs.prepare(&state.config, &target)?;
-    let seed = Archive::import_image(&target.dir, bytes, file_name, true)?;
-    state.jobs.start(config, target, Task::Similar { seed })
+    // A gallery that a queued or running search writes to is locked or will
+    // be; store the picture when this search's turn comes instead.
+    let task = if state.jobs.busy(&target.gallery) {
+        Task::Upload {
+            seed: Archive::image_id(bytes)?,
+            bytes: bytes.into(),
+            file_name: file_name.to_owned(),
+        }
+    } else {
+        Task::Similar {
+            seed: Archive::import_image(&target.dir, bytes, file_name, true)?,
+        }
+    };
+    state.jobs.start(config, target, task)
 }

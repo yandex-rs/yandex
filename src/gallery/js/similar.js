@@ -28,7 +28,7 @@ similarForm.addEventListener('submit', async event => {
     const job = await api('api/similar', { id: similarTarget.id, ...settings });
     similarDialog.close();
     showJob(job);
-    pollJob();
+    refreshJobs();
   } catch (error) {
     similarError.textContent = error.message || String(error);
     similarError.hidden = false;

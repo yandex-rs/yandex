@@ -80,6 +80,14 @@ function describeJob(job) {
   ].filter(Boolean).join(' · ');
   const progress = Math.min(1, job.attempt / job.limit);
   switch (job.state) {
+    case 'queued':
+      return {
+        title: search ? `Queued · “${job.query}”` : 'Similar search queued',
+        detail: job.position > 1
+          ? `${job.position - 1} ${job.position === 2 ? 'search' : 'searches'} ahead · starts automatically`
+          : 'Starts automatically when the current search ends.',
+        progress: 0,
+      };
     case 'running':
       if (job.stopping) {
         return { title: 'Stopping…', detail: 'Finishing the current download, then saving.', progress, stopping: true };
@@ -99,6 +107,9 @@ function describeJob(job) {
       }
       return { title: search ? 'Search failed' : 'Similar search failed', detail: job.error || 'Unknown error.' };
     case 'stopped':
+      if (!job.page && !job.attempt && !found) {
+        return { title: 'Cancelled', detail: 'Removed from the queue before it started.' };
+      }
       return { title: `Stopped · ${plural(found, 'new image')}`, detail: extras || 'Everything found so far is kept.' };
     default:
       return {

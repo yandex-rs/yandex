@@ -15,7 +15,9 @@ The folder is created if it does not exist. Open the printed address.
 The home page lists every gallery in the folder: each subfolder that contains
 an archive, and the folder itself if it is one. Cards show a cover image, the
 number of images, and when the gallery last changed. Click a card to open the
-gallery; **All galleries** in its header brings you back.
+gallery; the back button in its header brings you back to all galleries. Once
+there are a few galleries, **Filter galleries** in the header narrows the list
+by title or folder.
 
 ### Create a gallery
 
@@ -30,7 +32,9 @@ Choose **New gallery**, then enter:
 
 The new gallery opens right away and fills up while the search runs. A
 progress card shows the page and counts, with a **Stop** button. The same
-progress appears on the gallery’s card on the home page.
+progress appears on the gallery’s card on the home page. If another search is
+running, the new gallery is created and its search waits in the queue; the
+home page stays open so you can queue more.
 
 ## Search by image
 
@@ -49,13 +53,26 @@ last values. Results are merged into the page as they arrive: **Show** opens the
 similar images found so far, and the list grows while you browse. See
 [Similar images](./similar-images).
 
-One search runs at a time, across all galleries.
+## Queued searches
+
+You can start a search at any time. One search runs at a time, across all
+galleries, which keeps the request rate to Yandex modest. A search started while
+another runs waits in a queue and starts automatically when the ones ahead of it
+end; its card says **Queued** and how many searches are ahead. Up to 20 searches
+can wait at once.
+
+The activity button in the header of every page shows what runs and how many
+searches wait (for example **Searching +2**). Click it to see every running,
+queued, and recent search across galleries, with links to their galleries.
+
+A picture uploaded into a gallery that a queued or running search uses is
+stored when its own search starts.
 
 ## Stop a search
 
 **Stop** asks the search to end after the current download. The card shows
 **Stopping…** right away, then **Stopped** with what was found; everything
-saved so far is kept.
+saved so far is kept. **Cancel** removes a queued search before it starts.
 
 ## If Yandex asks for a CAPTCHA
 

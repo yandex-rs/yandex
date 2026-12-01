@@ -9,8 +9,10 @@ const SETTINGS_KEY = 'yandex-gallery:search-settings';
 const PICTURE = '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="m3.5 16 5-5 4 4 3-3 5 5"/><circle cx="15.5" cy="9" r="1.5"/>';
 let defaults = { max_pages: 2, limit: 100 };
 let galleries = [];
-let job = null;
-let timer = 0;
+let jobs = [];
+let galleriesAt = 0;
+let jobStates = '';
+let filterText = '';
 
 const galleryUrl = name => `g/${encodeURIComponent(name)}/`;
 
@@ -33,12 +35,19 @@ function jobRow(current) {
     const fill = element('span');
     fill.style.width = `${progress * 100}%`;
     text.append(element('div', { className: 'bar' }, fill));
-    const stop = element('button', { type: 'button', className: 'chip', textContent: stopping ? 'Stopping…' : 'Stop', disabled: Boolean(stopping) });
-    stop.addEventListener('click', async () => {
+  }
+  if (isActiveJob(current)) {
+    const queued = current.state === 'queued';
+    const stop = element('button', {
+      type: 'button', className: 'chip',
+      textContent: stopping ? 'Stopping…' : queued ? 'Cancel' : 'Stop',
+      disabled: Boolean(stopping),
+      title: queued ? 'Remove from the queue' : 'Stop after the current download',
+    });
+    stop.addEventListener('click', () => {
       stop.disabled = true;
-      stop.textContent = 'Stopping…';
-      await api('api/job/stop', {}).catch(() => {});
-      refresh();
+      stop.textContent = queued ? 'Cancelling…' : 'Stopping…';
+      stopJob(current.id);
     });
     row.append(stop);
   }
@@ -46,6 +55,16 @@ function jobRow(current) {
     row.append(element('a', { className: 'chip', href: challenge, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open CAPTCHA' }));
   }
   return row;
+}
+
+// A gallery's running and queued searches, or else its last search if it
+// failed or was stopped. A finished search needs no row: the counts show it.
+function jobRows(name) {
+  const mine = jobs.filter(item => item.gallery === name);
+  const active = mine.filter(isActiveJob).sort((a, b) => (a.state === 'running' ? -1 : a.position) - (b.state === 'running' ? -1 : b.position));
+  if (active.length) return active.map(jobRow);
+  const last = mine.at(-1);
+  return last && ['failed', 'stopped'].includes(last.state) ? [jobRow(last)] : [];
 }
 
 const titleOf = gallery => gallery.title || (gallery.name === '~' ? 'This folder' : gallery.name);
@@ -69,11 +88,7 @@ function card(gallery, repeated) {
           repeated && gallery.name !== title ? element('span', { className: 'card-folder', textContent: ` · ${gallery.name}` }) : null),
         element('div', { className: 'card-meta', textContent: meta }))));
   item.dataset.name = gallery.name;
-  // A running search, or the last one if it failed or was stopped. A finished
-  // search needs no row: the counts above already show its result.
-  if (job && job.gallery === gallery.name && ['running', 'failed', 'stopped'].includes(job.state)) {
-    item.append(jobRow(job));
-  }
+  item.append(...jobRows(gallery.name));
   return item;
 }
 
@@ -83,22 +98,38 @@ function render() {
     ? `${plural(galleries.length, 'gallery', 'galleries')} · ${plural(images, 'image')}`
     : '';
   $('empty').hidden = galleries.length !== 0;
+  // The filter is worth its space only once there are a few galleries.
+  $('filter').hidden = galleries.length < 6;
   const counts = new Map();
   for (const gallery of galleries) counts.set(titleOf(gallery), (counts.get(titleOf(gallery)) || 0) + 1);
-  list.replaceChildren(...galleries.map(gallery => card(gallery, counts.get(titleOf(gallery)) > 1)));
+  const needle = filterText.toLocaleLowerCase();
+  const shown = needle
+    ? galleries.filter(gallery => `${titleOf(gallery)} ${gallery.name}`.toLocaleLowerCase().includes(needle))
+    : galleries;
+  $('no-match').hidden = !(galleries.length && !shown.length);
+  list.replaceChildren(...shown.map(gallery => card(gallery, counts.get(titleOf(gallery)) > 1)));
 }
 
-async function refresh() {
-  clearTimeout(timer);
-  try {
-    [galleries, job] = await Promise.all([api('api/galleries'), api('api/job')]);
-  } catch {
+// Called by the shared job watcher after every poll. The gallery list is
+// reloaded when a search starts or ends, and every few seconds while one runs.
+async function onJobs(list, offline) {
+  if (offline) {
     $('summary').textContent = 'Lost contact with yandex --serve. Retrying…';
-    timer = setTimeout(refresh, 3000);
     return;
   }
+  jobs = list;
+  const states = list.map(item => `${item.id}:${item.state}`).join(' ');
+  const due = list.some(item => item.state === 'running') && Date.now() - galleriesAt > 2000;
+  if (states !== jobStates || due || !galleriesAt) {
+    try {
+      galleries = await api('api/galleries');
+      galleriesAt = Date.now();
+      jobStates = states;
+    } catch {
+      return;
+    }
+  }
   render();
-  if (job?.state === 'running') timer = setTimeout(refresh, 1500);
 }
 
 function openNew() {
@@ -125,6 +156,14 @@ newForm.addEventListener('submit', async event => {
     submit.disabled = true;
     const name = $('new-name').value.trim();
     const started = await api('api/galleries', { query, ...(name ? { name } : {}), ...settings });
+    if (started.state === 'queued') {
+      // Stay here: the new gallery's card shows its place in the queue.
+      newDialog.close();
+      $('new-query').value = '';
+      $('new-name').value = '';
+      refreshJobs();
+      return;
+    }
     // Open the new gallery right away; it fills up while the search runs.
     location.href = galleryUrl(started.gallery);
   } catch (error) {
@@ -158,4 +197,8 @@ api('api/status').then(status => {
     },
   });
 }, () => {});
-refresh();
+$('filter-input').addEventListener('input', event => {
+  filterText = event.target.value.trim();
+  render();
+});
+watchJobs(onJobs);

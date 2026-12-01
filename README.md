@@ -68,7 +68,8 @@ docker run --rm -p 127.0.0.1:8787:8787 -v "$PWD/galleries:/data" ghcr.io/yandex-
   gallery are saved; rerun to continue.
 - **Runs in the browser.** `--serve` (or the Docker image) adds a home page of
   galleries: create new ones from a search, move and delete images, and run
-  similar-image searches whose results appear while they run.
+  similar-image searches whose results appear while they run. Start as many
+  searches as you like: they queue and run one after another automatically.
 - **Private.** Reads no browser cookies, loads no remote resources, and model
   evaluation is strictly opt-in.
 

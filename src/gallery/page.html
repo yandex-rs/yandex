@@ -11,9 +11,11 @@
 <header class="topbar">
   <div class="topbar-row">
     <div class="topbar-title">
-      <a id="library-link" class="back-link" href="/" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg>All galleries</a>
-      <h1>{{title}}</h1>
-      <p id="summary" class="muted"></p>
+      <a id="library-link" class="icon-button back-button" href="/" title="All galleries" aria-label="All galleries" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></a>
+      <div class="topbar-heading">
+        <h1 title="{{title}}">{{title}}</h1>
+        <p id="summary" class="muted"></p>
+      </div>
     </div>
     <div class="topbar-tools">
       <p id="live" class="live" hidden><span class="live-dot" aria-hidden="true"></span><span id="live-text"></span><button id="reload" type="button" class="text-button">Refresh</button></p>

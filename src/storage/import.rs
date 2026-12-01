@@ -12,6 +12,13 @@ use crate::storage::inspect;
 pub(crate) const UPLOAD_SCHEME: &str = "upload";
 
 impl Archive {
+    /// Check that `bytes` are a supported, decodable picture and return the
+    /// image ID [`Archive::import_image`] would give it, without writing.
+    pub(crate) fn image_id(bytes: &[u8]) -> Result<String> {
+        inspect(bytes, &FileRules::default()).context("not a supported image")?;
+        Ok(hash(bytes))
+    }
+
     /// Store a local picture in the archive at `dir` (created if needed) and
     /// return its image ID. The same bytes are stored only once. Uploads are
     /// indexed as `upload:<id>`, with the file name kept in the notes.

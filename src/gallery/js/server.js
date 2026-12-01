@@ -11,6 +11,8 @@ if (serverToken && /^https?:$/.test(location.protocol)) {
     serverDefaults = { max_pages: status.max_pages || 2, limit: status.limit || 100 };
     galleryName = status.gallery ?? null;
     $('library-link').hidden = false;
+    // Served pages merge new results live; the activity button shows progress.
+    $('live').hidden = true;
     manageGroup.hidden = false;
     // Uploads go into this gallery; open the picture while its results arrive.
     enableUpload({
@@ -21,12 +23,13 @@ if (serverToken && /^https?:$/.test(location.protocol)) {
       defaults: () => serverDefaults,
       onStarted: async job => {
         await refreshData();
-        navigate({ image: job.seed, via: [] }, { push: !viewer.open });
+        // A queued upload is stored when its turn comes; the card says so.
+        if (byId.has(job.seed)) navigate({ image: job.seed, via: [] }, { push: !viewer.open });
         showJob(job);
-        pollJob();
+        refreshJobs();
       },
     });
     if (levels.length) render();
-    pollJob();
+    watchJobs(onJobs);
   }, () => {});
 }

@@ -37,6 +37,7 @@ pub(crate) const SHARED_STYLE: &str = concat!(
 pub(crate) const SHARED_SCRIPT: &str = concat!(
     include_str!("gallery/js/util.js"),
     include_str!("gallery/js/theme.js"),
+    include_str!("gallery/js/activity.js"),
     include_str!("gallery/js/upload.js"),
 );
 const SCRIPT: &str = concat!(
@@ -48,6 +49,7 @@ const SCRIPT: &str = concat!(
     include_str!("gallery/js/grid.js"),
     include_str!("gallery/js/router.js"),
     include_str!("gallery/js/viewer.js"),
+    include_str!("gallery/js/activity.js"),
     include_str!("gallery/js/upload.js"),
     include_str!("gallery/js/server.js"),
     include_str!("gallery/js/similar.js"),

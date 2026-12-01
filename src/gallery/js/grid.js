@@ -42,7 +42,9 @@ function refreshGrid(minimum = PAGE) {
   const filtered = list.length !== totals[options.status];
   count.textContent = options.similar ? '' : filtered ? `${list.length.toLocaleString()} of ${totals[options.status].toLocaleString()}` : '';
   empty.hidden = list.length !== 0;
-  empty.textContent = items.length ? 'No images match these filters.' : 'No images yet. Refresh this page while the archive is running.';
+  empty.textContent = items.length ? 'No images match these filters.'
+    : serverToken && /^https?:$/.test(location.protocol) ? 'No images yet. They appear here as soon as the search finds them.'
+    : 'No images yet. Refresh this page while the archive is running.';
 }
 
 function appendTiles(n) {
