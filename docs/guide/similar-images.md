@@ -35,8 +35,8 @@ Start from a picture on your computer instead of an archived image.
   ```
 
 The picture is stored in the archive like any other image (as `upload:<id>` in
-the index) and uploaded to Yandex the way the site’s “search by image” form
-does. JPEG, PNG, GIF, WebP, and BMP files up to `max_image_mib` are accepted.
+the index), and the CLI prints its image ID before searching. It is uploaded
+to Yandex the way the site’s “search by image” form does. JPEG, PNG, GIF, WebP, and BMP files up to `max_image_mib` are accepted.
 Later searches for the same picture upload it again, because it has no public
 URL.
 

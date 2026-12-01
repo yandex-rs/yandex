@@ -132,6 +132,11 @@ impl Config {
     pub(crate) fn timeout(&self) -> Duration {
         Duration::from_secs(self.timeout_secs)
     }
+
+    /// The largest original or uploaded picture accepted, in bytes.
+    pub(crate) fn max_image_bytes(&self) -> usize {
+        self.max_image_mib * 1024 * 1024
+    }
 }
 
 #[cfg(test)]

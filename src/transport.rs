@@ -135,11 +135,16 @@ pub(super) struct Http {
     last: Option<Instant>,
 }
 
+/// Install ring as the process-wide rustls provider. reqwest is built without
+/// a provider and panics when a client is built before one is installed, so
+/// call this before building any client. Repeated calls are harmless.
+pub(crate) fn install_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 impl Http {
     pub(super) fn new(config: &Config) -> Result<Self> {
-        // reqwest uses the process-wide rustls provider; ring is the only one
-        // compiled in. Installing it again (another client) is harmless.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        install_crypto_provider();
         let build = |kind: RequestKind| {
             Client::builder()
                 .timeout(config.timeout())
@@ -188,24 +193,7 @@ impl Transport for Http {
             .send()
             .map_err(reqwest::Error::without_url)
             .context("upload failed")?;
-        let status = response.status();
-        let result_url = response.url().clone();
-        let retry_after = response
-            .headers()
-            .get(RETRY_AFTER)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let mut body = Vec::new();
-        response
-            .take(MAX_PAGE_BYTES as u64 + 1)
-            .read_to_end(&mut body)?;
-        ensure!(body.len() <= MAX_PAGE_BYTES, "upload response is too large");
-        Ok(Response {
-            url: result_url,
-            status,
-            retry_after,
-            body,
-        })
+        bounded_response(response, MAX_PAGE_BYTES, true)
     }
 
     fn get(&mut self, url: &Url, max: usize, kind: RequestKind) -> Result<Response> {
@@ -220,35 +208,46 @@ impl Transport for Http {
             .send()
             .map_err(reqwest::Error::without_url)
             .context("request failed")?;
-        let status = response.status();
-        let result_url = response.url().clone();
-        let retry_after = response
-            .headers()
-            .get(RETRY_AFTER)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let mut body = Vec::new();
+        // A challenge page or a failed original has no body worth reading.
         let read_body = match kind {
-            RequestKind::Listing => !is_challenge(&result_url, ""),
-            RequestKind::Original => status.is_success(),
+            RequestKind::Listing => !is_challenge(response.url(), ""),
+            RequestKind::Original => response.status().is_success(),
         };
-        if status != StatusCode::TOO_MANY_REQUESTS && read_body {
-            ensure!(
-                response
-                    .content_length()
-                    .is_none_or(|len| len <= max as u64),
-                "response exceeds {max} bytes"
-            );
-            response.take(max as u64 + 1).read_to_end(&mut body)?;
-            ensure!(body.len() <= max, "response exceeds {max} bytes");
-        }
-        Ok(Response {
-            url: result_url,
-            status,
-            retry_after,
-            body,
-        })
+        bounded_response(response, max, read_body)
     }
+}
+
+/// Keep what the caller needs from a response: read at most `max` body bytes,
+/// unless the body is not wanted or the response is a rate limit.
+fn bounded_response(
+    response: reqwest::blocking::Response,
+    max: usize,
+    read_body: bool,
+) -> Result<Response> {
+    let status = response.status();
+    let url = response.url().clone();
+    let retry_after = response
+        .headers()
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let mut body = Vec::new();
+    if read_body && status != StatusCode::TOO_MANY_REQUESTS {
+        ensure!(
+            response
+                .content_length()
+                .is_none_or(|len| len <= max as u64),
+            "response exceeds {max} bytes"
+        );
+        response.take(max as u64 + 1).read_to_end(&mut body)?;
+        ensure!(body.len() <= max, "response exceeds {max} bytes");
+    }
+    Ok(Response {
+        url,
+        status,
+        retry_after,
+        body,
+    })
 }
 
 /// A one-field multipart body. The boundary is derived from the image, so it

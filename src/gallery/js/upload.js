@@ -109,7 +109,11 @@ function chooseFile(file) {
   const { picture, hint, error, address } = upload.dialog;
   error.hidden = true;
   if (!file) return;
-  if (!UPLOAD_TYPES.includes(file.type)) {
+  // Some systems report no type (often for WebP or BMP); trust the extension then.
+  const supported = file.type
+    ? UPLOAD_TYPES.includes(file.type)
+    : /\.(jpe?g|png|gif|webp|bmp)$/i.test(file.name);
+  if (!supported) {
     showUploadError('Choose a JPEG, PNG, GIF, WebP, or BMP picture.');
     return;
   }
@@ -170,7 +174,9 @@ async function sendUpload() {
       const params = new URLSearchParams({ file_name: upload.file.name, ...settings });
       if (folder) params.set('name', folder);
       url = `${upload.options.endpoint}?${params}`;
-      init = { headers: { ...headers, 'Content-Type': upload.file.type }, body: upload.file };
+      // Browsers leave the type empty for some files; the server checks the bytes.
+      const type = upload.file.type || 'application/octet-stream';
+      init = { headers: { ...headers, 'Content-Type': type }, body: upload.file };
     }
     submit.disabled = true;
     submit.textContent = link ? 'Downloading…' : 'Uploading…';

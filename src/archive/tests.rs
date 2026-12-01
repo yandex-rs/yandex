@@ -896,6 +896,38 @@ fn a_viewer_challenge_stops_without_falling_back() {
     assert!(!events.contains(&Progress::UsingReverseSearch));
 }
 
+#[test]
+fn a_stop_during_the_viewer_does_not_start_reverse_search() {
+    let (_temp, config, seed) = seeded_archive();
+    let image = Archive::seed(&config.output, &seed).unwrap();
+    let viewer = Source::viewer_for(&image.original, "macro garden", &config.domain).unwrap();
+    // The viewer has no related images, which would normally fall back.
+    let mut transport = MockTransport::new([Exchange::ok(
+        viewer.url.clone(),
+        true,
+        "<html><body></body></html>",
+    )]);
+    let interrupt = config.interrupt.clone();
+
+    let report = super::similar::similar_with_fallback(
+        &seed,
+        &image,
+        &config,
+        &mut transport,
+        &mut |event| {
+            assert_ne!(event, Progress::UsingReverseSearch);
+            if matches!(event, Progress::FetchingPage { .. }) {
+                interrupt.trigger();
+            }
+        },
+        &mut |_| false,
+    )
+    .unwrap();
+
+    transport.assert_done();
+    assert_eq!(report.stop, Stop::Interrupted);
+}
+
 fn indexed_index(config: &Config) -> Value {
     serde_json::from_slice(&fs::read(config.output.join("index.json")).unwrap()).unwrap()
 }
@@ -940,4 +972,18 @@ fn an_uploaded_picture_is_searched_by_uploading_its_file() {
             .len(),
         1
     );
+}
+
+#[test]
+fn importing_a_picture_file_is_repeatable_and_needs_a_file() {
+    let (temp, config, _source) = setup();
+    let path = temp.path().join("fox.png");
+    fs::write(&path, png(12, 8, [4, 5, 6])).unwrap();
+
+    let id = crate::import_picture(&path, &config).unwrap();
+
+    assert_eq!(crate::import_picture(&path, &config).unwrap(), id);
+    assert_eq!(indexed_entries(&config).len(), 1);
+    assert!(Archive::seed(&config.output, &id).is_ok());
+    assert!(crate::import_picture(temp.path(), &config).is_err());
 }

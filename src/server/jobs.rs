@@ -3,12 +3,13 @@
 //! which also keeps the request rate to Yandex modest.
 
 use std::{
+    panic::{self, AssertUnwindSafe},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -41,20 +42,38 @@ pub(super) struct Target {
     pub(super) limit: usize,
 }
 
+/// What kind of search a job runs, as the pages see it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum JobKind {
+    #[default]
+    Similar,
+    Search,
+}
+
+/// Where a job is in its life.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum JobState {
+    #[default]
+    Running,
+    Done,
+    Stopped,
+    Failed,
+}
+
 /// The state of the current or most recent search, as the gallery polls it.
 #[derive(Debug, Clone, Default, Serialize)]
 pub(super) struct Job {
     pub(super) id: u64,
-    /// `similar` or `search`.
-    pub(super) kind: &'static str,
+    pub(super) kind: JobKind,
     /// The gallery (folder name) the job writes to.
     pub(super) gallery: String,
     /// The seed image of a similar search; empty for a new gallery.
     pub(super) seed: String,
     /// The query of a new gallery.
     pub(super) query: Option<String>,
-    /// `running`, `done`, `stopped`, or `failed`.
-    pub(super) state: &'static str,
+    pub(super) state: JobState,
     /// A stop was requested; the job ends after the current download.
     pub(super) stopping: bool,
     pub(super) page: usize,
@@ -77,9 +96,23 @@ pub(super) struct Job {
 pub(super) struct Jobs {
     current: Arc<Mutex<Option<Job>>>,
     interrupt: Arc<Mutex<Option<Interrupt>>>,
+    launch: Arc<Mutex<()>>,
 }
 
 impl Jobs {
+    /// Hold this from choosing a gallery and writing its first files until
+    /// the job starts, so two requests cannot both pass [`Jobs::prepare`] and
+    /// write into the library before one of them is refused.
+    pub(super) fn launching(&self) -> MutexGuard<'_, ()> {
+        lock(&self.launch)
+    }
+
+    fn running(&self) -> bool {
+        lock(&self.current)
+            .as_ref()
+            .is_some_and(|job| job.state == JobState::Running)
+    }
+
     pub(super) fn latest(&self) -> Option<Job> {
         lock(&self.current).clone()
     }
@@ -104,12 +137,7 @@ impl Jobs {
         config.offline = true;
         config.interrupt = Interrupt::new();
         config.validate()?;
-        ensure!(
-            lock(&self.current)
-                .as_ref()
-                .is_none_or(|job| job.state != "running"),
-            "another search is already running; wait for it or stop it"
-        );
+        ensure!(!self.running(), BUSY);
         Ok(config)
     }
 
@@ -117,12 +145,14 @@ impl Jobs {
         let job = {
             let mut current = lock(&self.current);
             ensure!(
-                current.as_ref().is_none_or(|job| job.state != "running"),
-                "another search is already running; wait for it or stop it"
+                current
+                    .as_ref()
+                    .is_none_or(|job| job.state != JobState::Running),
+                BUSY
             );
             let (kind, seed, query) = match &task {
-                Task::Similar { seed } => ("similar", seed.to_ascii_lowercase(), None),
-                Task::Search { query } => ("search", String::new(), Some(query.clone())),
+                Task::Similar { seed } => (JobKind::Similar, seed.to_ascii_lowercase(), None),
+                Task::Search { query } => (JobKind::Search, String::new(), Some(query.clone())),
             };
             let job = Job {
                 id: current.as_ref().map_or(1, |job| job.id + 1),
@@ -130,38 +160,42 @@ impl Jobs {
                 gallery: target.gallery,
                 seed,
                 query,
-                state: "running",
+                state: JobState::Running,
                 max_pages: config.max_pages,
                 limit: config.limit,
                 ..Job::default()
             };
             *current = Some(job.clone());
+            // Publish the stop handle with the job, so a stop request that
+            // sees the running job can always reach it.
+            *lock(&self.interrupt) = Some(config.interrupt.clone());
             job
         };
-        *lock(&self.interrupt) = Some(config.interrupt.clone());
         let jobs = self.clone();
         thread::spawn(move || {
             let progress = |event| jobs.update(|job| record(job, event));
-            let result = match task {
+            // A panic must not leave the job "running" and block every later search.
+            let result = panic::catch_unwind(AssertUnwindSafe(|| match task {
                 Task::Similar { seed } => {
                     archive_similar(&seed, None, &config, progress, |_| false)
                 }
                 Task::Search { query } => {
                     archive_with_challenge_retry(&query, &config, progress, |_| false)
                 }
-            };
+            }))
+            .unwrap_or_else(|_| Err(anyhow!("the search stopped unexpectedly")));
             *lock(&jobs.interrupt) = None;
             jobs.update(|job| match result {
                 Ok(report) => {
                     job.state = if report.stop == Stop::Interrupted {
-                        "stopped"
+                        JobState::Stopped
                     } else {
-                        "done"
+                        JobState::Done
                     };
                     job.pages_from(report.pages);
                 }
                 Err(error) => {
-                    job.state = "failed";
+                    job.state = JobState::Failed;
                     job.challenge = error
                         .downcast_ref::<Challenge>()
                         .map(|challenge| challenge.url.to_string());
@@ -212,7 +246,9 @@ fn record(job: &mut Job, event: Progress) {
     }
 }
 
-// A panic on the worker thread must not take the server down with it.
+const BUSY: &str = "another search is already running; wait for it or stop it";
+
+// A panic on another thread must not make every later request fail.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

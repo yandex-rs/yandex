@@ -17,6 +17,7 @@ mod routes;
 use std::{
     fs,
     net::{IpAddr, SocketAddr},
+    thread,
 };
 
 use anyhow::{Context, Result, anyhow};
@@ -24,18 +25,26 @@ use percent_encoding::percent_decode_str;
 use tiny_http::{Request, Server};
 
 use self::{
-    http::{Reply, authorized, failure, header, host_allowed, redirect, respond, text, token},
+    http::{
+        Reply, authorized, error, failure, header, host_allowed, redirect, respond, text, token,
+    },
     jobs::Jobs,
     library::Library,
     routes::{gallery_route, library_api},
 };
 use crate::{Config, storage::Archive};
 
+/// Requests handled at once. A few are enough for one browser; more than one
+/// keeps the pages responsive while a picture is downloaded for a search.
+const WORKERS: usize = 4;
+
 /// Serve the folder `config.output` (created if missing) until the process
 /// ends. Bind to `127.0.0.1` for local use; port 0 picks a free port. `ready`
 /// receives the address to open. Searches started from the pages use
 /// `config`, with the page and image limits chosen in the page.
 pub fn serve(config: &Config, bind: SocketAddr, ready: impl FnOnce(&str)) -> Result<()> {
+    // Fail now rather than on every search started from the pages.
+    config.validate()?;
     fs::create_dir_all(&config.output)
         .with_context(|| format!("create {}", config.output.display()))?;
     let root = config
@@ -71,10 +80,16 @@ pub fn serve(config: &Config, bind: SocketAddr, ready: impl FnOnce(&str)) -> Res
         IpAddr::V4(ip) => ip.to_string(),
     };
     ready(&format!("http://{host}:{}/", address.port()));
-    for mut request in server.incoming_requests() {
-        let response = handle(&state, &mut request);
-        let _ = request.respond(response);
-    }
+    thread::scope(|scope| {
+        for _ in 0..WORKERS {
+            scope.spawn(|| {
+                for mut request in server.incoming_requests() {
+                    let response = handle(&state, &mut request);
+                    let _ = request.respond(response);
+                }
+            });
+        }
+    });
     Ok(())
 }
 
@@ -105,7 +120,7 @@ fn handle(state: &State, request: &mut Request) -> Reply {
     }
     if let Some(endpoint) = path.strip_prefix("/api/") {
         if !authorized {
-            return text(403, "missing or invalid token");
+            return error(403, "missing or invalid token");
         }
         return library_api(state, endpoint, request);
     }

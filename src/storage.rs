@@ -160,7 +160,7 @@ impl Archive {
     /// An archived image to search from: its original URL, and the search
     /// text of the results page it came from, when there was one.
     pub fn seed(dir: &Path, seed: &str) -> Result<Seed> {
-        let index = read_index(dir).context("read seed from the existing --output archive")?;
+        let index = read_index(dir).context("read the archive that holds the image")?;
         let image = find_seed(dir, &index, seed)?;
         let path = local_path(dir, image).context("seed image has no local file")?;
         Ok(Seed {
@@ -355,13 +355,13 @@ impl Archive {
 fn find_seed<'a>(dir: &Path, index: &'a Index, seed: &str) -> Result<&'a Entry> {
     ensure!(
         seed.len() == 64 && seed.bytes().all(|b| b.is_ascii_hexdigit()),
-        "--similar-to requires the 64-character archived image ID"
+        "an image ID is the image's 64-character SHA-256 hex digest"
     );
     index
         .entries
         .iter()
         .find(|entry| entry.sha256.eq_ignore_ascii_case(seed) && local_path(dir, entry).is_some())
-        .context("seed image is not present in this archive; use the same --output directory")
+        .context("the image is not in this archive (or its file was deleted)")
 }
 
 fn url_key(url: &Url) -> Url {
@@ -613,11 +613,12 @@ mod tests {
         assert!(Archive::open(dir.path(), &source, true).is_err());
         assert_eq!(fs::read(path).unwrap(), b"{broken");
     }
-}
-#[test]
-fn sha256_ids_keep_the_existing_lowercase_hex_encoding() {
-    assert_eq!(
-        hash(b"abc"),
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    );
+
+    #[test]
+    fn sha256_ids_keep_the_existing_lowercase_hex_encoding() {
+        assert_eq!(
+            hash(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
 }

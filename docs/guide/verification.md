@@ -30,7 +30,8 @@ completed entries.
    Use a text-search or dedicated similar-results page, not a screenshot,
    CAPTCHA, single-image viewer, or the archive’s own `index.html`.
 3. Import into the same folder, with the same `--config` and `--similar-to` as
-   before:
+   before. After `--similar-to-file`, use `--similar-to` with the image ID that
+   the CLI printed when it added your picture:
 
    ```sh
    yandex '<results URL copied from the browser>' --from-html results.html \

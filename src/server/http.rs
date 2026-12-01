@@ -17,7 +17,8 @@ use tiny_http::{Header, Request, Response};
 pub(super) type Reply = Response<Cursor<Vec<u8>>>;
 
 const TOKEN_HEADER: &str = "X-Archive-Token";
-const MAX_BODY: u64 = 4096;
+/// The largest JSON request body.
+const MAX_JSON: usize = 4096;
 
 /// Accept loopback names on any port (so a Docker port mapping works), and
 /// the bind address itself when it is a specific IP. Anything else could be a
@@ -43,22 +44,32 @@ pub(super) fn header<'a>(request: &'a Request, name: &'static str) -> Option<&'a
         .map(|header| header.value.as_str())
 }
 
+/// Whether the request carries the per-launch token. The comparison takes
+/// the same time wherever the first difference is.
 pub(super) fn authorized(request: &Request, token: &str) -> bool {
-    header(request, TOKEN_HEADER).is_some_and(|value| value == token)
+    header(request, TOKEN_HEADER).is_some_and(|value| {
+        value.len() == token.len()
+            && value
+                .bytes()
+                .zip(token.bytes())
+                .fold(0, |difference, (a, b)| difference | (a ^ b))
+                == 0
+    })
 }
 
 /// Read a request body of at most `max` bytes.
 pub(super) fn read_body(request: &mut Request, max: usize) -> Result<Vec<u8>, Reply> {
+    let too_large = || error(413, "the request body is too large");
     if request.body_length().is_some_and(|length| length > max) {
-        return Err(text(413, "the upload is too large"));
+        return Err(too_large());
     }
     let mut body = Vec::new();
     let reader = request.as_reader();
     if reader.take(max as u64 + 1).read_to_end(&mut body).is_err() {
-        return Err(text(400, "could not read the upload"));
+        return Err(error(400, "could not read the request body"));
     }
     if body.len() > max {
-        return Err(text(413, "the upload is too large"));
+        return Err(too_large());
     }
     Ok(body)
 }
@@ -67,15 +78,10 @@ pub(super) fn read_json<T: DeserializeOwned>(request: &mut Request) -> Result<T,
     let is_json =
         header(request, "Content-Type").is_some_and(|value| value.starts_with("application/json"));
     if !is_json {
-        return Err(text(415, "expected JSON"));
+        return Err(error(415, "expected JSON"));
     }
-    let mut body = Vec::new();
-    let reader = request.as_reader();
-    if reader.take(MAX_BODY + 1).read_to_end(&mut body).is_err() || body.len() as u64 > MAX_BODY {
-        return Err(text(400, "invalid request body"));
-    }
-    serde_json::from_slice(&body)
-        .map_err(|error| json(400, &serde_json::json!({ "error": error.to_string() })))
+    let body = read_body(request, MAX_JSON)?;
+    serde_json::from_slice(&body).map_err(|parse| error(400, &parse.to_string()))
 }
 
 // std seeds each RandomState from the OS; mixing a few gives an unguessable token.
@@ -181,16 +187,83 @@ pub(super) fn json(status: u16, value: &impl Serialize) -> Reply {
     )
 }
 
-pub(super) fn failure(status: u16, error: &anyhow::Error) -> Reply {
-    json(
-        status,
-        &serde_json::json!({ "error": format!("{error:#}") }),
-    )
+/// An API error, as the pages read it: `{"error": message}`.
+pub(super) fn error(status: u16, message: &str) -> Reply {
+    json(status, &serde_json::json!({ "error": message }))
+}
+
+/// An API error with its whole cause chain.
+pub(super) fn failure(status: u16, cause: &anyhow::Error) -> Reply {
+    error(status, &format!("{cause:#}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tiny_http::TestRequest;
+
+    fn request(content_type: &str, body: &'static str) -> Request {
+        TestRequest::new()
+            .with_method(tiny_http::Method::Post)
+            .with_header(Header::from_bytes("Content-Type", content_type).unwrap())
+            .with_body(body)
+            .into()
+    }
+
+    fn error_of(reply: Reply) -> (u16, String) {
+        let status = reply.status_code().0;
+        let body: serde_json::Value =
+            serde_json::from_slice(reply.into_reader().get_ref()).unwrap();
+        (status, body["error"].as_str().unwrap().to_owned())
+    }
+
+    #[test]
+    fn only_the_exact_token_is_authorized() {
+        let with = |value: &str| -> Request {
+            TestRequest::new()
+                .with_header(Header::from_bytes(TOKEN_HEADER, value).unwrap())
+                .into()
+        };
+        assert!(authorized(&with("abcd"), "abcd"));
+        for value in ["abce", "abc", "abcde", ""] {
+            assert!(!authorized(&with(value), "abcd"), "{value}");
+        }
+        assert!(!authorized(&TestRequest::new().into(), "abcd"));
+    }
+
+    #[test]
+    fn request_body_errors_are_json_the_pages_can_show() {
+        #[derive(serde::Deserialize, Debug)]
+        struct Body {
+            id: u32,
+        }
+        let Ok(parsed) = read_json::<Body>(&mut request("application/json", r#"{"id":7}"#)) else {
+            panic!("valid JSON is refused");
+        };
+        assert_eq!(parsed.id, 7);
+
+        let wrong_type = read_json::<Body>(&mut request("text/plain", "{}"))
+            .err()
+            .unwrap();
+        assert_eq!(error_of(wrong_type), (415, "expected JSON".into()));
+
+        let large: &'static str =
+            Box::leak(format!(r#"{{"id":1,"x":"{}"}}"#, "a".repeat(MAX_JSON)).into_boxed_str());
+        let too_large = read_json::<Body>(&mut request("application/json", large))
+            .err()
+            .unwrap();
+        assert_eq!(error_of(too_large).0, 413);
+
+        let invalid = read_json::<Body>(&mut request("application/json", "{"))
+            .err()
+            .unwrap();
+        assert_eq!(error_of(invalid).0, 400);
+
+        let upload = read_body(&mut request("image/png", "12345"), 4)
+            .err()
+            .unwrap();
+        assert_eq!(error_of(upload).0, 413);
+    }
 
     #[test]
     fn serves_only_archive_media_names() {

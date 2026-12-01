@@ -10,7 +10,7 @@ use serde::Serialize;
 use url::Url;
 
 use self::pipeline::run;
-pub use self::similar::{archive_similar, archive_similar_to_file};
+pub use self::similar::{archive_similar, archive_similar_to_file, import_picture};
 use crate::{
     Config,
     discovery::{Mode, Source},
@@ -266,7 +266,8 @@ fn archive_saved_page_for(
     mut progress: impl FnMut(Progress),
 ) -> Result<Report> {
     config.validate()?;
-    let url = Url::parse(results_url).context("--from-html requires the URL of the saved page")?;
+    let url =
+        Url::parse(results_url).context("a saved page needs the browser's URL of the results")?;
     let mut source = Source::parse(url.as_str(), &config.domain, &Default::default())?;
     anyhow::ensure!(
         source.mode != Mode::Viewer,

@@ -26,7 +26,9 @@ impl Archive {
         let position = index
             .entries
             .iter()
-            .position(|entry| entry.sha256 == id && local_path(&dir, entry).is_some())
+            .position(|entry| {
+                entry.sha256.eq_ignore_ascii_case(id) && local_path(&dir, entry).is_some()
+            })
             .context("image is not available in this archive")?;
         let entry = &index.entries[position];
         let old_path = entry.path.clone().expect("local entries have a path");

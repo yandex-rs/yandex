@@ -1,6 +1,9 @@
 //! Discovery from public result documents, without executing page scripts.
 
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::LazyLock,
+};
 
 use anyhow::{Context, Result, ensure};
 use scraper::{Html, Selector};
@@ -22,6 +25,19 @@ pub struct Source {
 }
 
 const FILTERS: &[&str] = &["iorient", "type", "icolor", "isize", "itype"];
+
+/// Parse a selector written in this file; a typo is a programming error.
+fn selector(css: &str) -> Selector {
+    Selector::parse(css).expect("valid CSS selector")
+}
+
+static CHALLENGE_MARKERS: LazyLock<Selector> = LazyLock::new(|| {
+    selector("form[action], form.captcha__form, .CheckboxCaptcha, .AdvancedCaptcha")
+});
+static STATE_ELEMENTS: LazyLock<Selector> =
+    LazyLock::new(|| selector("[data-state], [data-bem], script[type='application/json']"));
+static NEXT_LINKS: LazyLock<Selector> =
+    LazyLock::new(|| selector("a[rel~='next'], link[rel~='next']"));
 
 /// Supported base domains for Yandex Images.
 pub const SUPPORTED_DOMAINS: [&str; 6] = [
@@ -294,13 +310,19 @@ pub fn is_challenge(url: &Url, html: &str) -> bool {
     if !is_yandex(url) || !html.trim_start().starts_with('<') {
         return false;
     }
+    // Every marker below contains "captcha"; skip parsing a large results
+    // document that cannot contain one.
+    if !html
+        .as_bytes()
+        .windows(b"captcha".len())
+        .any(|window| window.eq_ignore_ascii_case(b"captcha"))
+    {
+        return false;
+    }
     // Form action and widget class are structural markers; URLs or words inside
     // embedded data, scripts, titles or result descriptions are not sufficient.
     let doc = Html::parse_document(html);
-    let forms =
-        Selector::parse("form[action], form.captcha__form, .CheckboxCaptcha, .AdvancedCaptcha")
-            .unwrap();
-    doc.select(&forms).any(|element| {
+    doc.select(&CHALLENGE_MARKERS).any(|element| {
         element
             .value()
             .attr("action")
@@ -341,10 +363,8 @@ pub fn parse_page(source: &Source, final_url: &Url, html: &str) -> Result<Page> 
         );
     }
     let doc = Html::parse_document(html);
-    let select =
-        Selector::parse("[data-state], [data-bem], script[type='application/json']").unwrap();
     let mut states = Vec::new();
-    for element in doc.select(&select) {
+    for element in doc.select(&STATE_ELEMENTS) {
         for attr in ["data-state", "data-bem"] {
             if let Some(data) = element.value().attr(attr)
                 && let Ok(value) = serde_json::from_str::<Value>(data)
@@ -431,9 +451,8 @@ pub fn parse_page(source: &Source, final_url: &Url, html: &str) -> Result<Page> 
             .and_then(|raw| resolve_listing(final_url, raw))
             .filter(|url| is_search_path(url) && listing_mode(url) == Some(source.mode));
     } else {
-        let links = Selector::parse("a[rel~='next'], link[rel~='next']").unwrap();
         page.next = doc
-            .select(&links)
+            .select(&NEXT_LINKS)
             .filter_map(|element| element.value().attr("href"))
             .filter_map(|href| resolve_listing(final_url, href))
             .find(|url| is_search_path(url) && listing_mode(url) == Some(source.mode));

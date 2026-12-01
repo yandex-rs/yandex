@@ -302,9 +302,11 @@ impl Operation<'_> {
         retry: impl FnMut(&Challenge) -> bool,
     ) -> Result<yandex::Report> {
         if let Some(file) = self.file {
-            let (id, report) = yandex::archive_similar_to_file(file, config, progress, retry)?;
+            // Show the ID before searching: a saved results page for this
+            // picture is imported with `--similar-to <ID> --from-html`.
+            let id = yandex::import_picture(file, config)?;
             eprintln!("yandex: the picture is image {id}");
-            Ok(report)
+            yandex::archive_similar(&id, None, config, progress, retry)
         } else if let Some(seed) = self.seed {
             yandex::archive_similar(seed, self.input, config, progress, retry)
         } else {
@@ -325,7 +327,11 @@ impl Operation<'_> {
         config: &Config,
         progress: impl FnMut(Progress),
     ) -> Result<yandex::Report> {
-        if let Some(seed) = self.seed {
+        if let Some(file) = self.file {
+            // Already stored by the online run; this only looks up its ID.
+            let id = yandex::import_picture(file, config)?;
+            yandex::archive_saved_similar_page(&id, url, html, config, progress)
+        } else if let Some(seed) = self.seed {
             yandex::archive_saved_similar_page(seed, url, html, config, progress)
         } else {
             yandex::archive_saved_page(url, html, config, progress)
@@ -345,7 +351,9 @@ fn main() -> ExitCode {
                 eprintln!(
                     "In the browser, use Save Page As (HTML only) on the results, then run:\n  \
                      yandex '<results URL from the browser>' --from-html results.html --progress --offline\n\
-                     Keep the same --output, --config, and --similar-to options, if you used them."
+                     Keep the same --output and --config options, if you used them. For similar\n\
+                     images, add --similar-to with the image ID (for a picture from your\n\
+                     computer, the ID printed when it was added)."
                 );
             }
             ExitCode::FAILURE

@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 
 use anyhow::{Context, Result};
 
-use super::{Challenge, Progress, Report, archive_source};
+use super::{Challenge, Progress, Report, Stop, archive_source};
 use crate::{
     Config,
     discovery::{Mode, NoRelatedFeed, Source, is_challenge, is_http},
@@ -77,6 +77,12 @@ pub(super) fn similar_with_fallback(
             Err(error) => return Err(error),
         }
     }
+    // A stop requested during the viewer ends the run; no second search starts.
+    if config.interrupt.is_triggered() {
+        let mut report = first.unwrap_or_else(Report::new);
+        report.stop = Stop::Interrupted;
+        return Ok(report);
+    }
     if !is_http(&seed.original) {
         return by_upload(image_id, seed, config, transport, progress, retry);
     }
@@ -99,6 +105,26 @@ pub(super) fn similar_with_fallback(
     })
 }
 
+/// Store a local picture in the archive at `config.output` (created if
+/// needed) and return its image ID, for [`archive_similar`] or
+/// [`archive_saved_similar_page`](crate::archive_saved_similar_page). The
+/// same bytes are stored only once, so repeating this returns the same ID.
+pub fn import_picture(path: impl AsRef<Path>, config: &Config) -> Result<String> {
+    config.validate()?;
+    let path = path.as_ref();
+    let metadata = fs::metadata(path).with_context(|| format!("open {}", path.display()))?;
+    anyhow::ensure!(metadata.is_file(), "{} is not a file", path.display());
+    anyhow::ensure!(
+        metadata.len() <= config.max_image_bytes() as u64,
+        "the image is larger than max_image_mib"
+    );
+    let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    let name = path
+        .file_name()
+        .map_or_else(|| "image".into(), |name| name.to_string_lossy());
+    Archive::import_image(&config.output, &bytes, &name, config.offline)
+}
+
 /// Store a local picture in the archive and archive images similar to it.
 /// Returns the picture's image ID with the report; the results are linked to
 /// it, as with [`archive_similar`].
@@ -108,18 +134,7 @@ pub fn archive_similar_to_file(
     progress: impl FnMut(Progress),
     retry: impl FnMut(&Challenge) -> bool,
 ) -> Result<(String, Report)> {
-    config.validate()?;
-    let path = path.as_ref();
-    let metadata = fs::metadata(path).with_context(|| format!("open {}", path.display()))?;
-    anyhow::ensure!(
-        metadata.len() <= (config.max_image_mib * 1024 * 1024) as u64,
-        "the image is larger than max_image_mib"
-    );
-    let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
-    let name = path
-        .file_name()
-        .map_or_else(|| "image".into(), |name| name.to_string_lossy());
-    let id = Archive::import_image(&config.output, &bytes, &name, config.offline)?;
+    let id = import_picture(path, config)?;
     let report = archive_similar(&id, None, config, progress, retry)?;
     Ok((id, report))
 }

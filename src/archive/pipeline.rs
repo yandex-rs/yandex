@@ -131,7 +131,7 @@ fn collect(
             let downloaded = match request(
                 transport,
                 &url,
-                config.max_image_mib * 1024 * 1024,
+                config.max_image_bytes(),
                 RequestKind::Original,
                 false,
                 retry,

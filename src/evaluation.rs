@@ -324,6 +324,7 @@ impl Evaluator {
             .map_err(|_| anyhow::anyhow!("invalid characters in {key_env}"))?;
         authorization.set_sensitive(true);
         let timeout = Duration::from_secs(config.timeout_secs);
+        crate::transport::install_crypto_provider();
         let client = Client::builder()
             .https_only(true)
             .redirect(Policy::none())

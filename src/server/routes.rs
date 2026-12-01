@@ -11,9 +11,10 @@ use url::Url;
 use super::{
     State,
     http::{
-        Reply, failure, file, header, inject, json, media, read_body, read_json, respond, text,
+        Reply, error, failure, file, header, inject, json, media, read_body, read_json, respond,
+        text,
     },
-    jobs::{self, SimilarRequest, Target, Task},
+    jobs::{Job, SimilarRequest, Target, Task},
 };
 use crate::{
     Config,
@@ -35,45 +36,47 @@ struct NewGallery {
 }
 
 pub(super) fn library_api(state: &State, endpoint: &str, request: &mut Request) -> Reply {
-    let State {
-        library,
-        config,
-        jobs,
-        ..
-    } = state;
+    let State { library, jobs, .. } = state;
     match (request.method(), endpoint) {
-        (Method::Get, "status") => json(
-            200,
-            &serde_json::json!({
-                "ok": true,
-                "max_pages": config.max_pages,
-                "limit": config.limit,
-                "max_upload": config.max_image_mib * 1024 * 1024,
-            }),
-        ),
+        (Method::Get, "status") => status(state, None),
         (Method::Get, "galleries") => json(200, &library.galleries()),
         (Method::Get, "job") => json(200, &jobs.latest()),
-        (Method::Post, "job/stop") => json(200, &serde_json::json!({ "stopping": jobs.stop() })),
-        (Method::Post, "uploads") => match start_upload(state, None, request) {
-            Ok(job) => json(202, &job),
-            Err(reply) => reply,
-        },
-        (Method::Post, "uploads/url") => match start_url_upload(state, None, request) {
-            Ok(job) => json(202, &job),
-            Err(reply) => reply,
-        },
-        (Method::Post, "galleries") => match read_json::<NewGallery>(request) {
-            Ok(request) => match start_gallery(state, request) {
-                Ok(job) => json(202, &job),
-                Err(error) => failure(409, &error),
-            },
-            Err(reply) => reply,
-        },
-        _ => text(404, "not found"),
+        (Method::Post, "job/stop") => stop(state),
+        (Method::Post, "uploads") => started(start_upload(state, None, request)),
+        (Method::Post, "uploads/url") => started(start_url_upload(state, None, request)),
+        (Method::Post, "galleries") => started(
+            read_json::<NewGallery>(request)
+                .and_then(|new| start_gallery(state, new).map_err(|cause| failure(409, &cause))),
+        ),
+        _ => error(404, "not found"),
     }
 }
 
-fn start_gallery(state: &State, request: NewGallery) -> Result<jobs::Job> {
+/// The server's defaults and limits, for the library page or one gallery.
+fn status(state: &State, gallery: Option<&str>) -> Reply {
+    let config = &state.config;
+    json(
+        200,
+        &serde_json::json!({
+            "ok": true,
+            "gallery": gallery,
+            "max_pages": config.max_pages,
+            "limit": config.limit,
+            "max_upload": config.max_image_bytes(),
+        }),
+    )
+}
+
+fn stop(state: &State) -> Reply {
+    json(200, &serde_json::json!({ "stopping": state.jobs.stop() }))
+}
+
+/// `202 Accepted` with the new job, or the reply that explains the refusal.
+fn started(result: Result<Job, Reply>) -> Reply {
+    result.map_or_else(|reply| reply, |job| json(202, &job))
+}
+
+fn start_gallery(state: &State, request: NewGallery) -> Result<Job> {
     let query = request.query.trim().to_owned();
     ensure!(
         !query.is_empty(),
@@ -81,6 +84,7 @@ fn start_gallery(state: &State, request: NewGallery) -> Result<jobs::Job> {
     );
     ensure!(query.chars().count() <= MAX_QUERY, "the query is too long");
     let source = Source::parse(&query, &state.config.domain, &state.config.search.query())?;
+    let _launching = state.jobs.launching();
     let name = state.library.new_name(request.name.as_deref(), &query);
     let target = Target {
         dir: state.library.path(&name),
@@ -116,7 +120,7 @@ pub(super) fn gallery_route(
     } = state;
     let method = request.method().clone();
     if path.starts_with("/api/") && !authorized {
-        return text(403, "missing or invalid token");
+        return error(403, "missing or invalid token");
     }
     match (method, path) {
         (Method::Get, "/" | "/index.html") => match fs::read_to_string(dir.join(HTML_NAME)) {
@@ -124,16 +128,7 @@ pub(super) fn gallery_route(
             Err(_) => text(404, "index.html is missing; run yandex --render-existing"),
         },
         (Method::Get, "/index.json") => file(dir, "index.json", "application/json"),
-        (Method::Get, "/api/status") => json(
-            200,
-            &serde_json::json!({
-                "ok": true,
-                "gallery": name,
-                "max_pages": config.max_pages,
-                "limit": config.limit,
-                "max_upload": config.max_image_mib * 1024 * 1024,
-            }),
-        ),
+        (Method::Get, "/api/status") => status(state, Some(name)),
         (Method::Get, "/api/job") => json(200, &jobs.latest()),
         (Method::Get, "/api/data") => match Archive::gallery_data(dir) {
             Ok(data) => respond(200, "application/json", data),
@@ -146,37 +141,27 @@ pub(super) fn gallery_route(
             },
             Err(reply) => reply,
         },
-        (Method::Post, "/api/similar") => match read_json::<SimilarRequest>(request) {
-            Ok(parsed) => {
+        (Method::Post, "/api/similar") => {
+            started(read_json::<SimilarRequest>(request).and_then(|parsed| {
                 let target = Target {
                     dir: dir.to_owned(),
                     gallery: name.to_owned(),
                     max_pages: parsed.max_pages,
                     limit: parsed.limit,
                 };
-                let started = jobs.prepare(config, &target).and_then(|config| {
-                    jobs.start(config, target, Task::Similar { seed: parsed.id })
-                });
-                match started {
-                    Ok(job) => json(202, &job),
-                    Err(error) => failure(409, &error),
-                }
-            }
-            Err(reply) => reply,
-        },
-        (Method::Post, "/api/uploads") => match start_upload(state, Some((name, dir)), request) {
-            Ok(job) => json(202, &job),
-            Err(reply) => reply,
-        },
+                jobs.prepare(config, &target)
+                    .and_then(|config| {
+                        jobs.start(config, target, Task::Similar { seed: parsed.id })
+                    })
+                    .map_err(|cause| failure(409, &cause))
+            }))
+        }
+        (Method::Post, "/api/uploads") => started(start_upload(state, Some((name, dir)), request)),
         (Method::Post, "/api/uploads/url") => {
-            match start_url_upload(state, Some((name, dir)), request) {
-                Ok(job) => json(202, &job),
-                Err(reply) => reply,
-            }
+            started(start_url_upload(state, Some((name, dir)), request))
         }
-        (Method::Post, "/api/job/stop") => {
-            json(200, &serde_json::json!({ "stopping": jobs.stop() }))
-        }
+        (Method::Post, "/api/job/stop") => stop(state),
+        (_, path) if path.starts_with("/api/") => error(404, "not found"),
         (Method::Get, path) => match media(path) {
             Some((relative, mime)) => file(dir, relative, mime),
             None => text(404, "not found"),
@@ -202,18 +187,21 @@ struct UrlUpload {
 }
 
 /// "Search by image" from a file: the body is the image itself; options are
-/// query parameters.
+/// query parameters. Browsers leave the type empty for some files, so a
+/// generic binary body is accepted too; the bytes are inspected either way.
 fn start_upload(
     state: &State,
     gallery: Option<(&str, &Path)>,
     request: &mut Request,
-) -> Result<jobs::Job, Reply> {
-    let is_image = header(request, "Content-Type").is_some_and(|value| value.starts_with("image/"));
+) -> Result<Job, Reply> {
+    let is_image = header(request, "Content-Type").is_some_and(|value| {
+        value.starts_with("image/") || value.starts_with("application/octet-stream")
+    });
     if !is_image {
-        return Err(text(415, "upload a JPEG, PNG, GIF, WebP, or BMP image"));
+        return Err(error(415, "upload a JPEG, PNG, GIF, WebP, or BMP image"));
     }
     let options = query_options(request.url());
-    let bytes = read_body(request, picture_limit(&state.config))?;
+    let bytes = read_body(request, state.config.max_image_bytes())?;
     let file_name = options
         .file_name
         .clone()
@@ -228,13 +216,13 @@ fn start_url_upload(
     state: &State,
     gallery: Option<(&str, &Path)>,
     request: &mut Request,
-) -> Result<jobs::Job, Reply> {
+) -> Result<Job, Reply> {
     let upload: UrlUpload = read_json(request)?;
     let url = Url::parse(upload.url.trim())
         .ok()
         .filter(is_http)
         .ok_or_else(|| {
-            text(
+            error(
                 400,
                 "enter a web address that starts with http:// or https://",
             )
@@ -272,14 +260,10 @@ fn query_options(target: &str) -> UploadOptions {
 fn fetch_picture(config: &Config, url: &Url) -> Result<Vec<u8>> {
     let mut http = Http::new(config)?;
     let response = http
-        .get(url, picture_limit(config), RequestKind::Original)
+        .get(url, config.max_image_bytes(), RequestKind::Original)
         .context("download the picture")?;
     response.check().context("download the picture")?;
     Ok(response.body)
-}
-
-fn picture_limit(config: &Config) -> usize {
-    config.max_image_mib * 1024 * 1024
 }
 
 /// Store the picture in a gallery (a new one from the library page, or the
@@ -290,8 +274,9 @@ fn store_picture(
     options: &UploadOptions,
     bytes: &[u8],
     file_name: &str,
-) -> Result<jobs::Job> {
+) -> Result<Job> {
     let max_pages = options.max_pages.unwrap_or(state.config.max_pages);
+    let _launching = state.jobs.launching();
     let limit = options.limit.unwrap_or(state.config.limit);
     let target = match gallery {
         Some((name, dir)) => Target {
