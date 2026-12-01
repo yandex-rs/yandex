@@ -1,7 +1,8 @@
 // The full-screen viewer: nested similar-image levels, thumbnail strip, info panel.
 const viewer = $('viewer');
 const photo = $('photo');
-const stage = photo.parentElement;
+const photoFrame = $('photo-frame');
+const stage = photoFrame.parentElement;
 // Small images may be enlarged up to this factor; larger ones only shrink.
 const MAX_UPSCALE = 2;
 const trail = $('trail');
@@ -36,6 +37,7 @@ const deleteButton = $('delete');
 let levels = [];
 let stripState = { level: null, start: 0, end: 0, buttons: [] };
 let toastTimer = 0;
+let zoomPointer = null;
 
 if (location.protocol === 'file:') {
   // Some browsers ignore `download` for local files; a new tab lets the user save it.
@@ -51,7 +53,10 @@ function render(smooth = false) {
   const { items: entries, index } = level();
   const item = current();
   const depth = levels.length - 1;
-  if (photo.getAttribute('src') !== item.path) photo.src = item.path;
+  if (photo.getAttribute('src') !== item.path) {
+    photoFrame.classList.remove('zoomed');
+    photo.src = item.path;
+  }
   photo.alt = `Image ${item.order + 1}, ${item.width} × ${item.height} ${item.format}`;
   position.textContent = `${(index + 1).toLocaleString()} / ${entries.length.toLocaleString()}`;
   prev.disabled = next.disabled = entries.length < 2;
@@ -94,10 +99,45 @@ function fitPhoto() {
   const availableHeight = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
   const scale = Math.min(availableWidth / width, availableHeight / height, MAX_UPSCALE);
   if (!(scale > 0)) return;
-  photo.style.width = `${Math.round(width * scale)}px`;
-  photo.style.height = `${Math.round(height * scale)}px`;
+  photoFrame.style.width = `${width * scale}px`;
+  photoFrame.style.height = `${height * scale}px`;
+  updateZoom();
 }
 
+// The viewer already displays the original file. Show it at native size
+// inside the fitted frame, mapping each pointer position to the same point
+// in the image so the crop can reach all four edges.
+function updateZoom() {
+  if (zoomPointer && photo.complete && photo.naturalWidth && viewer.open) {
+    const rect = photoFrame.getBoundingClientRect();
+    const x = (zoomPointer.x - rect.left) / rect.width;
+    const y = (zoomPointer.y - rect.top) / rect.height;
+    const scale = Math.max(photo.naturalWidth / rect.width, photo.naturalHeight / rect.height);
+    if (scale > 1 && x >= 0 && x <= 1 && y >= 0 && y <= 1) {
+      photo.style.setProperty('--zoom-scale', scale);
+      photo.style.transformOrigin = `${x * 100}% ${y * 100}%`;
+      photoFrame.classList.add('zoomed');
+      return;
+    }
+  }
+  photoFrame.classList.remove('zoomed');
+}
+
+function trackZoom(event) {
+  if (event.pointerType === 'touch' || (event.pointerType === 'pen' && event.buttons)) return;
+  zoomPointer = { x: event.clientX, y: event.clientY };
+  updateZoom();
+}
+
+function clearZoom() {
+  zoomPointer = null;
+  photoFrame.classList.remove('zoomed');
+}
+
+photoFrame.addEventListener('pointerenter', trackZoom);
+photoFrame.addEventListener('pointermove', trackZoom);
+photoFrame.addEventListener('pointerleave', clearZoom);
+photoFrame.addEventListener('pointercancel', clearZoom);
 photo.addEventListener('load', fitPhoto);
 if (typeof ResizeObserver === 'function') new ResizeObserver(fitPhoto).observe(stage);
 else window.addEventListener('resize', fitPhoto);
@@ -222,6 +262,7 @@ function closeViewer() {
 
 function closeDialog() {
   const item = levels[0]?.items[levels[0].index];
+  clearZoom();
   viewer.close();
   document.body.append(jobCard);
   photo.removeAttribute('src');
@@ -401,7 +442,10 @@ document.addEventListener('keydown', event => {
 // Horizontal swipes browse on touch screens.
 let touch = null;
 photo.addEventListener('pointerdown', event => {
-  if (event.pointerType !== 'mouse') touch = { x: event.clientX, y: event.clientY };
+  if (event.pointerType !== 'mouse') {
+    clearZoom();
+    touch = { x: event.clientX, y: event.clientY };
+  }
 });
 photo.addEventListener('pointerup', event => {
   if (!touch) return;

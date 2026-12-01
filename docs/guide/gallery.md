@@ -22,8 +22,12 @@ archive.
 
 ## Viewer
 
-Click an image to open it full-size. Photos are scaled to fit the screen,
-never cropped; small images are enlarged at most 2× so they stay sharp.
+Click an image to open it in the viewer. Photos fit the screen without
+cropping by default; small images are enlarged at most 2× so they stay sharp.
+
+**Inner Zoom:** Hover over a photo that's been scaled down to see the original
+at full resolution inside the same frame. Move the pointer to inspect different
+parts of the image, or move it off the photo to return to the fitted view.
 
 | Key or gesture | Action |
 | --- | --- |
