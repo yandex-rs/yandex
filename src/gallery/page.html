@@ -116,17 +116,21 @@
   </form>
 </dialog>
 <div id="job" class="job" role="status" aria-live="polite" hidden>
-  <img id="job-thumb" alt="">
-  <div class="job-text">
-    <strong id="job-title"></strong>
+  <div class="job-media">
+    <img id="job-thumb" alt="">
+    <span id="job-icon" class="job-icon" aria-hidden="true"></span>
+  </div>
+  <div class="job-body">
+    <div class="job-head">
+      <strong id="job-title"></strong>
+      <button id="job-dismiss" type="button" class="icon-button job-dismiss" title="Dismiss" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button>
+    </div>
     <span id="job-detail" class="muted"></span>
     <div class="job-bar" aria-hidden="true"><span id="job-fill"></span></div>
-  </div>
-  <div class="job-actions">
-    <a id="job-link" class="chip" target="_blank" rel="noopener noreferrer" hidden>Open CAPTCHA</a>
-    <button id="job-show" type="button" class="chip" title="Open the similar images found so far">Show</button>
-    <button id="job-stop" type="button" class="chip">Stop</button>
-    <button id="job-dismiss" type="button" class="icon-button" title="Dismiss" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button>
+    <div class="job-actions">
+      <button id="job-show" type="button" class="chip" title="Open the similar images found so far">Show results</button>
+      <span id="job-buttons" class="job-buttons"></span>
+    </div>
   </div>
 </div>
 <script id="archive-data" type="application/json">{{data}}</script>

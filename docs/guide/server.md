@@ -64,7 +64,9 @@ can wait at once.
 
 The activity button in the header of every page shows what runs and how many
 searches wait (for example **Searching +2**). Click it to see every running,
-queued, and recent search across galleries, with links to their galleries.
+queued, and recent search across galleries, grouped as **Now**, **Up next**,
+and **Recent**, with links to their galleries and the same buttons as the
+cards. **Clear finished** hides finished searches from the list.
 
 A picture uploaded into a gallery that a queued or running search uses is
 stored when its own search starts.
@@ -77,10 +79,19 @@ saved so far is kept. **Cancel** removes a queued search before it starts.
 
 ## If Yandex asks for a CAPTCHA
 
-The card says **Yandex wants a CAPTCHA** and offers **Open CAPTCHA**. Solve it in
-the browser, then start the search again. The server uses its own connection,
-so Yandex may still ask for a while; if it does, wait a few minutes. Galleries
-and images found before the CAPTCHA are kept.
+The search pauses instead of failing. Its card, the activity button (which
+turns amber and reads **CAPTCHA**), and the browser tab title all say so.
+
+1. Click **Open CAPTCHA** and solve it in the new tab.
+2. Come back and click **Continue**. The server repeats the blocked request and
+   the search carries on where it stopped.
+
+The server uses its own connection, so Yandex may ask again; the card then says
+**Yandex still wants a CAPTCHA**. Wait a few minutes before you continue. A
+paused search waits up to 30 minutes, and the queue waits with it; **Stop**
+ends it and keeps what was found. If a search fails, including after a CAPTCHA,
+**Try again** queues it again with the same settings. Galleries and images
+found before the CAPTCHA are always kept.
 
 ## Move or delete
 

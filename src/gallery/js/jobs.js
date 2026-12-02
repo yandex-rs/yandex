@@ -5,6 +5,7 @@
 const DISMISSED_KEY = 'yandex-gallery:dismissed-job';
 const DATA_INTERVAL = 2500;
 let shownJob = null;
+let shownWaiting = 0;
 let merged = { id: 0, state: '', count: -1 };
 let mergedAt = 0;
 
@@ -21,35 +22,59 @@ function pickJob(jobs) {
 function showJob(job, waiting = 0) {
   if (job && job.gallery !== galleryName) job = null;
   shownJob = job;
+  shownWaiting = waiting;
   if (!job || (!isActiveJob(job) && dismissed(job))) {
     jobCard.hidden = true;
     return;
   }
-  const { title, detail, progress, stopping, challenge } = describeJob(job);
-  const queued = job.state === 'queued';
+  const { title, detail, progress, stopping } = describeJob(job);
   const seed = byId.get(job.seed);
   const thumb = $('job-thumb');
   thumb.hidden = !seed;
   if (seed && thumb.getAttribute('src') !== seed.path) thumb.src = seed.path;
+  const state = stopping ? 'stopping' : job.state;
+  const icon = $('job-icon');
+  icon.hidden = Boolean(seed);
+  if (icon.dataset.state !== state) {
+    icon.dataset.state = state;
+    icon.replaceChildren(svg(JOB_ICONS[state] || JOB_ICONS.done));
+  }
   $('job-title').textContent = title;
   const more = waiting ? ` · ${waiting} more queued here` : '';
   $('job-detail').textContent = detail + more;
   $('job-detail').title = detail + more;
   $('job-fill').style.width = `${(progress || 0) * 100}%`;
-  const link = $('job-link');
-  link.hidden = !challenge;
-  if (challenge) link.href = challenge;
-  // "Show" opens the seed's similar images, including results still arriving.
-  $('job-show').hidden = job.kind === 'search' || !(seed && children(seed).length);
-  const stop = $('job-stop');
-  stop.hidden = !isActiveJob(job);
-  stop.disabled = Boolean(stopping);
-  stop.textContent = stopping ? 'Stopping…' : queued ? 'Cancel' : 'Stop';
-  stop.title = queued ? 'Remove from the queue' : 'Stop after the current download';
+  // Still loading the first results page: the bar shows activity, not progress.
+  jobCard.classList.toggle('job-starting', job.state === 'running' && !job.attempt);
+  // "Show results" opens the seed's similar images, including ones still arriving.
+  const found = seed ? children(seed).length : 0;
+  const show = $('job-show');
+  show.hidden = job.kind === 'search' || !found;
+  show.textContent = found ? `Show ${found.toLocaleString()}` : 'Show results';
+  // Rebuild the buttons only when they change, so focus and clicks survive polls.
+  const key = [job.id, state, job.challenge, job.can_retry, job.verifications, jobCaptchaOpened(job)].join('|');
+  const buttons = $('job-buttons');
+  if (buttons.dataset.key !== key) {
+    const focused = document.activeElement?.dataset?.jobAction;
+    buttons.dataset.key = key;
+    buttons.replaceChildren(...jobActions(job, () => shownJob && showJob(shownJob, shownWaiting)));
+    if (focused) buttons.querySelector(`[data-job-action="${CSS.escape(focused)}"]`)?.focus();
+  }
   $('job-dismiss').hidden = isActiveJob(job);
-  jobCard.dataset.state = stopping ? 'stopping' : job.state;
+  jobCard.dataset.state = state;
   jobCard.hidden = false;
 }
+
+const jobCaptchaOpened = job => Boolean(job.challenge && openedChallenges.has(job.challenge));
+const JOB_ICONS = {
+  queued: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  running: SPINNER,
+  stopping: SPINNER,
+  verifying: PAUSE,
+  failed: ALERT,
+  stopped: '<circle cx="12" cy="12" r="8.5"/><path d="M9.5 9.5h5v5h-5z"/>',
+  done: CHECK,
+};
 
 async function refreshData() {
   mergeData(await api('api/data'));
@@ -82,12 +107,6 @@ async function onJobs(jobs, offline) {
   showJob(job, waiting);
 }
 
-$('job-stop').addEventListener('click', () => {
-  if (!shownJob) return;
-  // Show the stop right away; the server finishes the current download first.
-  showJob({ ...shownJob, stopping: shownJob.state === 'running' });
-  stopJob(shownJob.id);
-});
 $('job-show').addEventListener('click', () => {
   const job = shownJob;
   const seed = job && byId.get(job.seed);

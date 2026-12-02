@@ -10,7 +10,7 @@ use crate::{
     Config,
     discovery::{Mode, NoRelatedFeed, Source, is_challenge, is_http},
     storage::{Archive, Seed, search_copy},
-    transport::{Http, Transport},
+    transport::{Http, MAX_CHALLENGE_RETRIES, Transport},
 };
 
 /// Archive images similar to a locally retained image, identified by its
@@ -156,15 +156,24 @@ fn by_upload(
         None => (original, seed.mime.as_str()),
     };
     progress(Progress::UploadingImage);
-    let response = transport.post_image(&Source::upload_url(&config.domain)?, &bytes, mime)?;
-    let body = String::from_utf8_lossy(&response.body);
-    if is_challenge(&response.url, &body) {
-        return Err(Challenge {
+    let upload = Source::upload_url(&config.domain)?;
+    let mut retries = 0;
+    // A CAPTCHA can be solved and the upload repeated, as for any request.
+    let (response, body) = loop {
+        let response = transport.post_image(&upload, &bytes, mime)?;
+        let body = String::from_utf8_lossy(&response.body).into_owned();
+        if !is_challenge(&response.url, &body) {
+            break (response, body);
+        }
+        let challenge = Challenge {
             url: response.url.clone(),
             can_import_results: false,
+        };
+        if retries == MAX_CHALLENGE_RETRIES || !retry(&challenge) {
+            return Err(challenge.into());
         }
-        .into());
-    }
+        retries += 1;
+    };
     response.check()?;
     let mut source = Source::uploaded(&response.url, &body)?;
     source.archive_seed = Some(image_id.to_owned());

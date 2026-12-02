@@ -5,7 +5,9 @@ your browser (the results URL for an inline challenge). It may contain
 temporary verification state; do not share it.
 
 Complete verification yourself in the browser. The CLI does not automate
-verification, use browser cookies, or accept a verification code.
+verification, use browser cookies, or accept a verification code. With
+`--serve`, a search pauses at a CAPTCHA and the page offers **Open CAPTCHA** and
+**Continue** instead; see [Local server](./server#if-yandex-asks-for-a-captcha).
 
 ## Choices at the prompt
 
@@ -14,7 +16,8 @@ terminals. Use `--on-challenge prompt` to require a terminal, or
 `--on-challenge stop` to never prompt. Stopping exits with an error and keeps
 completed entries.
 
-- **Retry** — press <kbd>Enter</kbd> or <kbd>r</kbd> after solving the CAPTCHA.
+- **Open** — press <kbd>o</kbd> to open the CAPTCHA in your default browser.
+- **Continue** — press <kbd>Enter</kbd> or <kbd>r</kbd> after solving the CAPTCHA.
   The CLI retries the blocked request in its own HTTP session. Browser
   verification may belong to a separate session, so the retry can still be
   blocked. At most three manual retries are allowed per request.

@@ -43,6 +43,15 @@ pub(super) fn library_api(state: &State, endpoint: &str, request: &mut Request) 
         (Method::Get, "job") => json(200, &jobs.latest()),
         (Method::Get, "jobs") => json(200, &jobs.list()),
         (Method::Post, "job/stop") => stop(state, request),
+        (Method::Post, "job/continue") => resume(state, request),
+        (Method::Post, "job/retry") => {
+            started(read_json::<StopRequest>(request).and_then(|retry| {
+                let id = retry
+                    .id
+                    .ok_or_else(|| error(400, "which search to try again?"))?;
+                state.jobs.retry(id).map_err(|cause| failure(409, &cause))
+            }))
+        }
         (Method::Post, "uploads") => started(start_upload(state, None, request)),
         (Method::Post, "uploads/url") => started(start_url_upload(state, None, request)),
         (Method::Post, "galleries") => started(
@@ -68,7 +77,8 @@ fn status(state: &State, gallery: Option<&str>) -> Reply {
     )
 }
 
-/// Which job to stop or cancel; without an ID, the running one.
+/// Which job to stop, cancel, continue, or try again; without an ID, the
+/// running one.
 #[derive(Default, Deserialize)]
 struct StopRequest {
     #[serde(default)]
@@ -80,6 +90,17 @@ fn stop(state: &State, request: &mut Request) -> Reply {
         Ok(stop) => json(
             200,
             &serde_json::json!({ "stopping": state.jobs.stop(stop.id) }),
+        ),
+        Err(reply) => reply,
+    }
+}
+
+/// Continue a search paused at a CAPTCHA; without an ID, the paused one.
+fn resume(state: &State, request: &mut Request) -> Reply {
+    match read_json::<StopRequest>(request) {
+        Ok(which) => json(
+            200,
+            &serde_json::json!({ "continuing": state.jobs.resume(which.id) }),
         ),
         Err(reply) => reply,
     }
@@ -176,6 +197,15 @@ pub(super) fn gallery_route(
             started(start_url_upload(state, Some((name, dir)), request))
         }
         (Method::Post, "/api/job/stop") => stop(state, request),
+        (Method::Post, "/api/job/continue") => resume(state, request),
+        (Method::Post, "/api/job/retry") => {
+            started(read_json::<StopRequest>(request).and_then(|retry| {
+                let id = retry
+                    .id
+                    .ok_or_else(|| error(400, "which search to try again?"))?;
+                state.jobs.retry(id).map_err(|cause| failure(409, &cause))
+            }))
+        }
         (_, path) if path.starts_with("/api/") => error(404, "not found"),
         (Method::Get, path) => match media(path) {
             Some((relative, mime)) => file(dir, relative, mime),

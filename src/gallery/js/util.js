@@ -69,7 +69,7 @@ function wholeNumber(input, label) {
 }
 
 // How a background search is described, on the gallery and the library page.
-// Returns { title, detail, progress?, stopping?, challenge? }.
+// Returns { title, detail, progress?, stopping?, challenge?, paused?, retry? }.
 function describeJob(job) {
   const found = job.saved + job.review;
   const search = job.kind === 'search';
@@ -79,6 +79,7 @@ function describeJob(job) {
     job.unavailable && `${job.unavailable.toLocaleString()} unavailable`,
   ].filter(Boolean).join(' · ');
   const progress = Math.min(1, job.attempt / job.limit);
+  const kept = found ? ` ${plural(found, 'new image')} so far are kept.` : '';
   switch (job.state) {
     case 'queued':
       return {
@@ -87,6 +88,19 @@ function describeJob(job) {
           ? `${job.position - 1} ${job.position === 2 ? 'search' : 'searches'} ahead · starts automatically`
           : 'Starts automatically when the current search ends.',
         progress: 0,
+      };
+    case 'verifying':
+      if (job.stopping) {
+        return { title: 'Stopping…', detail: 'Saving what was found so far.', progress, stopping: true };
+      }
+      return {
+        title: job.verifications > 1 ? 'Yandex still wants a CAPTCHA' : 'Paused · Yandex wants a CAPTCHA',
+        detail: job.verifications > 1
+          ? 'Solve the new CAPTCHA, or wait a few minutes, then press Continue.'
+          : `Open the CAPTCHA, solve it in your browser, then press Continue.${kept}`,
+        progress,
+        challenge: job.challenge,
+        paused: true,
       };
     case 'running':
       if (job.stopping) {
@@ -100,12 +114,17 @@ function describeJob(job) {
     case 'failed':
       if (job.challenge) {
         return {
-          title: 'Yandex wants a CAPTCHA',
-          detail: 'Open it and solve it, then start the search again. If Yandex keeps asking, wait a few minutes.',
+          title: 'Stopped by a CAPTCHA',
+          detail: `Solve it in your browser, then try again. If Yandex keeps asking, wait a few minutes.${kept}`,
           challenge: job.challenge,
+          retry: job.can_retry,
         };
       }
-      return { title: search ? 'Search failed' : 'Similar search failed', detail: job.error || 'Unknown error.' };
+      return {
+        title: search ? 'Search failed' : 'Similar search failed',
+        detail: job.error || 'Unknown error.',
+        retry: job.can_retry,
+      };
     case 'stopped':
       if (!job.page && !job.attempt && !found) {
         return { title: 'Cancelled', detail: 'Removed from the queue before it started.' };

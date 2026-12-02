@@ -22,12 +22,19 @@ main { padding: 18px max(20px, env(safe-area-inset-right)) 48px max(20px, env(sa
 .card-title { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .card-meta { margin-top: 2px; color: var(--muted); font-size: 12.5px; }
 
-.card-job { display: flex; align-items: center; gap: 10px; padding: 0 14px 12px; font-size: 12.5px; }
+.card-job { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 0 14px 12px; font-size: 12.5px; }
+.card-job-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.card-job.verifying, .card-job.failed { align-items: flex-start; }
+.card-job.verifying .card-job-actions, .card-job.failed .card-job-actions { width: 100%; }
+.card-job.verifying .card-job-title { color: var(--warn); }
+.card-job.verifying .card-job-text span { white-space: normal; }
+.card-job.verifying .bar span { background: var(--warn); }
 .card-job-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .card-job-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-job .bar { height: 3px; margin-top: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .card-job .bar span { display: block; height: 100%; min-width: 6%; background: var(--accent); transition: width .3s; }
 .card-job .chip { height: 26px; padding: 0 10px; text-decoration: none; color: inherit; }
+.card-job .chip-accent { color: var(--accent); }
 .card-job.failed .card-job-title { color: var(--bad); }
 .card-job-title { font-weight: 500; }
 

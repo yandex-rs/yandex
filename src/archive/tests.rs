@@ -975,6 +975,46 @@ fn an_uploaded_picture_is_searched_by_uploading_its_file() {
 }
 
 #[test]
+fn a_captcha_on_upload_can_be_solved_and_the_upload_repeated() {
+    let (_temp, config, _source) = setup();
+    let picture = png(40, 30, [5, 6, 7]);
+    let id = Archive::import_image(&config.output, &picture, "fox.png", true).unwrap();
+    let upload = Source::upload_url(&config.domain).unwrap();
+    let blocked = || {
+        let mut blocked = Exchange::ok(upload.clone(), true, "");
+        blocked.response.url = upload.join("/showcaptcha?state=upload").unwrap();
+        blocked
+    };
+    let mut transport = MockTransport::new([blocked(), blocked()]);
+    let image = Archive::seed(&config.output, &id).unwrap();
+    let mut asked = Vec::new();
+    let error = super::similar::similar_with_fallback(
+        &id,
+        &image,
+        &config,
+        &mut transport,
+        &mut |_| {},
+        &mut |challenge| {
+            asked.push(challenge.url.clone());
+            asked.len() == 1
+        },
+    )
+    .unwrap_err();
+    transport.assert_done();
+    assert_eq!(
+        asked.len(),
+        2,
+        "the upload was repeated after the first CAPTCHA"
+    );
+    assert!(
+        !error
+            .downcast_ref::<Challenge>()
+            .unwrap()
+            .can_import_results
+    );
+}
+
+#[test]
 fn importing_a_picture_file_is_repeatable_and_needs_a_file() {
     let (temp, config, _source) = setup();
     let path = temp.path().join("fox.png");

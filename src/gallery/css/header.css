@@ -87,6 +87,12 @@ select {
 .activity-button[data-state="running"] .activity-icon { color: var(--accent); animation: spin 1s linear infinite; }
 .activity-button[data-state="idle"] { color: var(--muted); }
 .activity-button[data-state="idle"] .activity-icon { color: var(--ok); }
+.activity-button[data-state="verifying"] {
+  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+  background: color-mix(in srgb, var(--warn) 14%, var(--surface)); color: var(--warn);
+  animation: attention 2s ease-in-out infinite;
+}
+@keyframes attention { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 22%, transparent); } }
 .activity-button[data-state="failed"] .activity-icon,
 .activity-button[data-state="offline"] .activity-icon { color: var(--bad); }
 .activity-count {
@@ -101,23 +107,43 @@ select {
   box-shadow: 0 18px 50px -12px var(--shadow);
 }
 .activity-head { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px 10px; border-bottom: 1px solid var(--line); }
+.activity-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.activity-clear {
+  padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: var(--accent); font-size: 12.5px; cursor: pointer;
+}
+.activity-clear:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .activity-note { font-size: 12.5px; }
-.activity-list { margin: 0; padding: 6px; list-style: none; }
-.activity-item { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; font-size: 13px; }
+.activity-list { padding: 4px 6px 8px; }
+.activity-group-title {
+  margin: 8px 8px 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+}
+.activity-group ol { margin: 0; padding: 0; list-style: none; }
+.activity-item { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 4px 10px; padding: 9px 10px; border-radius: 10px; font-size: 13px; }
 .activity-item + .activity-item { margin-top: 2px; }
+.activity-item:hover { background: color-mix(in srgb, var(--surface) 60%, transparent); }
 .activity-item[data-state="running"], .activity-item[data-state="stopping"] { background: var(--surface); }
-.activity-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.activity-item[data-state="verifying"] {
+  background: color-mix(in srgb, var(--warn) 10%, var(--raised));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 40%, transparent);
+}
+.activity-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--muted); }
 .activity-item[data-state="running"] .activity-dot { background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+.activity-item[data-state="verifying"] .activity-dot { background: var(--warn); animation: pulse 1.6s ease-in-out infinite; }
 .activity-item[data-state="queued"] .activity-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
 .activity-item[data-state="done"] .activity-dot { background: var(--ok); }
 .activity-item[data-state="failed"] .activity-dot { background: var(--bad); }
 .activity-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
 .activity-title { overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
 .activity-item[data-state="failed"] .activity-title { color: var(--bad); }
-.activity-where { overflow: hidden; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.activity-item[data-state="verifying"] .activity-title { color: var(--warn); }
+.activity-where, .activity-detail { overflow: hidden; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.activity-item:is([data-state="failed"], [data-state="verifying"]) .activity-detail { white-space: normal; }
 .activity-where a { color: var(--accent); text-decoration: none; }
 .activity-where a:hover { text-decoration: underline; }
-.activity-text .bar { height: 3px; margin-top: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.activity-text .bar { height: 3px; margin-top: 5px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .activity-text .bar span { display: block; height: 100%; min-width: 6%; background: var(--accent); transition: width .3s; }
+.activity-item[data-state="verifying"] .bar span { background: var(--warn); }
+.activity-actions { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; padding-left: 18px; }
 .activity-item .chip { flex: none; height: 28px; padding: 0 10px; color: inherit; text-decoration: none; }
-.activity-empty { padding: 14px 8px; text-align: center; }
+.activity-item .chip-accent { color: var(--accent); }
+.activity-empty { padding: 18px 8px; text-align: center; }

@@ -4,13 +4,19 @@
 //! Searches are queued, never refused: one runs at a time, which keeps the
 //! request rate to Yandex modest, and the next one starts automatically when
 //! it ends. A queued search can be cancelled before it starts.
+//!
+//! When Yandex answers with a CAPTCHA, the running search pauses instead of
+//! failing: the pages show the CAPTCHA link, and once it is solved in the
+//! browser, Continue repeats the blocked request in the same HTTP session.
+//! A failed search can be tried again with the same settings.
 
 use std::{
     collections::VecDeque,
     panic::{self, AssertUnwindSafe},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread,
+    time::Duration,
 };
 
 use anyhow::{Result, anyhow, ensure};
@@ -26,6 +32,9 @@ use crate::{
 const MAX_QUEUED: usize = 20;
 /// Finished searches kept for the pages to show.
 const HISTORY: usize = 20;
+/// How long a search paused at a CAPTCHA waits for Continue before it fails.
+/// The queue behind it waits too, so the pause is bounded.
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// What the gallery asks for when it searches for similar images.
 #[derive(Debug, Deserialize)]
@@ -77,6 +86,8 @@ pub(super) enum JobState {
     #[default]
     Queued,
     Running,
+    /// Paused at a Yandex CAPTCHA until Continue or Stop.
+    Verifying,
     Done,
     /// Stopped while running, or cancelled while queued.
     Stopped,
@@ -85,7 +96,12 @@ pub(super) enum JobState {
 
 impl JobState {
     fn active(self) -> bool {
-        matches!(self, Self::Queued | Self::Running)
+        matches!(self, Self::Queued | Self::Running | Self::Verifying)
+    }
+
+    /// Holds the worker: running, or paused at a CAPTCHA.
+    fn started(self) -> bool {
+        matches!(self, Self::Running | Self::Verifying)
     }
 }
 
@@ -118,6 +134,10 @@ pub(super) struct Job {
     pub(super) error: Option<String>,
     /// A Yandex verification page to open in the browser.
     pub(super) challenge: Option<String>,
+    /// How many times this search met a CAPTCHA.
+    pub(super) verifications: usize,
+    /// A failed search can be queued again with the same settings.
+    pub(super) can_retry: bool,
 }
 
 /// A job and, until it starts, the work it will do.
@@ -125,6 +145,10 @@ struct Slot {
     job: Job,
     work: Option<(Config, Task)>,
     interrupt: Interrupt,
+    /// The settings and task to queue again if the search fails.
+    again: Option<(Config, Task)>,
+    /// The answer to a CAPTCHA pause: `true` to continue, `false` to stop.
+    answer: Option<bool>,
 }
 
 #[derive(Default)]
@@ -136,9 +160,7 @@ struct Queue {
 
 impl Queue {
     fn running(&self) -> bool {
-        self.slots
-            .iter()
-            .any(|slot| slot.job.state == JobState::Running)
+        self.slots.iter().any(|slot| slot.job.state.started())
     }
 
     fn queued(&self) -> usize {
@@ -190,6 +212,8 @@ impl Queue {
 pub(super) struct Jobs {
     queue: Arc<Mutex<Queue>>,
     launch: Arc<Mutex<()>>,
+    /// Wakes a search paused at a CAPTCHA when it gets an answer.
+    answered: Arc<Condvar>,
 }
 
 impl Jobs {
@@ -210,7 +234,7 @@ impl Jobs {
     pub(super) fn latest(&self) -> Option<Job> {
         let jobs = self.list();
         jobs.iter()
-            .find(|job| job.state == JobState::Running)
+            .find(|job| job.state.started())
             .or_else(|| jobs.iter().find(|job| job.state == JobState::Queued))
             .or_else(|| jobs.last())
             .cloned()
@@ -232,7 +256,7 @@ impl Jobs {
             queue
                 .slots
                 .iter()
-                .find(|slot| slot.job.state == JobState::Running)
+                .find(|slot| slot.job.state.started())
                 .map(|slot| slot.job.id)
         });
         let Some(slot) = id.and_then(|id| queue.get(id)) else {
@@ -242,16 +266,95 @@ impl Jobs {
             JobState::Queued => {
                 slot.job.state = JobState::Stopped;
                 slot.work = None;
+                slot.again = None;
                 queue.prune();
                 true
             }
-            JobState::Running => {
+            JobState::Running | JobState::Verifying => {
                 slot.interrupt.trigger();
                 slot.job.stopping = true;
+                slot.answer = Some(false);
+                self.answered.notify_all();
                 true
             }
             _ => false,
         }
+    }
+
+    /// Continue a search paused at a CAPTCHA: repeat the blocked request.
+    pub(super) fn resume(&self, id: Option<u64>) -> bool {
+        let mut queue = lock(&self.queue);
+        let slot = match id {
+            Some(id) => queue.get(id),
+            None => queue
+                .slots
+                .iter_mut()
+                .find(|slot| slot.job.state == JobState::Verifying),
+        };
+        let Some(slot) = slot.filter(|slot| slot.job.state == JobState::Verifying) else {
+            return false;
+        };
+        slot.answer = Some(true);
+        // Show it as running at once; the worker picks the answer up next.
+        slot.job.state = JobState::Running;
+        self.answered.notify_all();
+        true
+    }
+
+    /// Queue a failed search again with its settings. The failed entry is
+    /// replaced by the new one.
+    pub(super) fn retry(&self, id: u64) -> Result<Job> {
+        let (mut config, task, gallery) = {
+            let mut queue = lock(&self.queue);
+            let index = queue
+                .slots
+                .iter()
+                .position(|slot| slot.job.id == id && slot.job.can_retry)
+                .ok_or_else(|| anyhow!("this search cannot be tried again"))?;
+            ensure!(queue.queued() < MAX_QUEUED, FULL);
+            let slot = queue.slots.remove(index).expect("the index was just found");
+            let (config, task) = slot.again.expect("a retryable job keeps its task");
+            (config, task, slot.job.gallery)
+        };
+        config.interrupt = Interrupt::new();
+        let target = Target {
+            dir: config.output.clone(),
+            gallery,
+            max_pages: config.max_pages,
+            limit: config.limit,
+        };
+        self.start(config, target, task)
+    }
+
+    /// Pause a running search at a CAPTCHA until it is continued, stopped, or
+    /// [`VERIFY_TIMEOUT`] passes. Returns whether to repeat the request.
+    fn verify(&self, id: u64, challenge: &Challenge) -> bool {
+        let mut queue = lock(&self.queue);
+        let Some(slot) = queue.get(id) else {
+            return false;
+        };
+        if slot.interrupt.is_triggered() {
+            return false;
+        }
+        slot.job.state = JobState::Verifying;
+        slot.job.challenge = Some(challenge.url.to_string());
+        slot.job.verifications += 1;
+        slot.answer = None;
+        let (mut queue, _) = self
+            .answered
+            .wait_timeout_while(queue, VERIFY_TIMEOUT, |queue| {
+                queue.get(id).is_some_and(|slot| slot.answer.is_none())
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(slot) = queue.get(id) else {
+            return false;
+        };
+        let go = slot.answer.take() == Some(true) && !slot.interrupt.is_triggered();
+        if go {
+            slot.job.state = JobState::Running;
+            slot.job.challenge = None;
+        }
+        go
     }
 
     /// Check the limits and that the queue has room, before any files are created.
@@ -277,6 +380,12 @@ impl Jobs {
             }
             Task::Search { query } => (JobKind::Search, String::new(), Some(query.clone())),
         };
+        // An upload is stored when its search starts, so a retry only needs
+        // the similar search; this also keeps the picture out of memory.
+        let again = match &task {
+            Task::Upload { seed, .. } => Task::Similar { seed: seed.clone() },
+            task => task.clone(),
+        };
         queue.last_id += 1;
         let id = queue.last_id;
         queue.slots.push_back(Slot {
@@ -291,7 +400,9 @@ impl Jobs {
                 ..Job::default()
             },
             interrupt: config.interrupt.clone(),
+            again: Some((config.clone(), again)),
             work: Some((config, task)),
+            answer: None,
         });
         self.advance(&mut queue);
         Ok(queue
@@ -325,6 +436,9 @@ impl Jobs {
             let mut queue = lock(&jobs.queue);
             if let Some(slot) = queue.get(id) {
                 finish(&mut slot.job, result);
+                if !slot.job.can_retry {
+                    slot.again = None;
+                }
             }
             queue.prune();
             jobs.advance(&mut queue);
@@ -342,9 +456,10 @@ impl Jobs {
 /// every later search.
 fn run(jobs: &Jobs, id: u64, config: &Config, task: Task) -> Result<crate::Report> {
     let progress = |event| jobs.update(id, |job| record(job, event));
+    let verify = |challenge: &Challenge| jobs.verify(id, challenge);
     panic::catch_unwind(AssertUnwindSafe(|| match task {
-        Task::Similar { seed } => archive_similar(&seed, None, config, progress, |_| false),
-        Task::Search { query } => archive_with_challenge_retry(&query, config, progress, |_| false),
+        Task::Similar { seed } => archive_similar(&seed, None, config, progress, verify),
+        Task::Search { query } => archive_with_challenge_retry(&query, config, progress, verify),
         Task::Upload {
             seed,
             bytes,
@@ -355,7 +470,7 @@ fn run(jobs: &Jobs, id: u64, config: &Config, task: Task) -> Result<crate::Repor
                 stored == seed,
                 "the uploaded picture was stored under another ID"
             );
-            archive_similar(&seed, None, config, progress, |_| false)
+            archive_similar(&seed, None, config, progress, verify)
         }
     }))
     .unwrap_or_else(|_| Err(anyhow!("the search stopped unexpectedly")))
@@ -372,17 +487,23 @@ fn finish(job: &mut Job, result: Result<crate::Report>) {
             job.page = job.page.max(report.pages);
         }
         Err(error) => {
-            job.state = JobState::Failed;
-            job.challenge = error
+            let challenge = error
                 .downcast_ref::<Challenge>()
                 .map(|challenge| challenge.url.to_string());
-            job.error = Some(if job.challenge.is_some() {
-                "Yandex asked for verification. Open the verification page, \
-                 complete it, and try again."
-                    .into()
+            // Stopped while paused at a CAPTCHA: a stop, not a failure.
+            if job.stopping && challenge.is_some() {
+                job.state = JobState::Stopped;
+                job.challenge = None;
+                return;
+            }
+            job.state = JobState::Failed;
+            job.can_retry = true;
+            job.error = Some(if challenge.is_some() {
+                "Yandex asked for a CAPTCHA. Solve it in your browser, then try again.".into()
             } else {
                 format!("{error:#}")
             });
+            job.challenge = challenge;
         }
     }
 }
@@ -438,6 +559,8 @@ mod tests {
             },
             work: None,
             interrupt: Interrupt::new(),
+            again: None,
+            answer: None,
         }
     }
 
@@ -558,5 +681,95 @@ mod tests {
             },
         );
         assert_eq!((job.page, job.saved, job.linked), (2, 1, 2));
+    }
+
+    fn challenge() -> Challenge {
+        Challenge {
+            url: "https://yandex.com/showcaptcha?state=fixture"
+                .parse()
+                .unwrap(),
+            can_import_results: true,
+        }
+    }
+
+    /// Pause job 1 at a CAPTCHA on another thread, as the worker does.
+    fn paused(jobs: &Jobs) -> thread::JoinHandle<bool> {
+        let worker = jobs.clone();
+        let handle = thread::spawn(move || worker.verify(1, &challenge()));
+        while jobs.list()[0].state != JobState::Verifying {
+            thread::yield_now();
+        }
+        handle
+    }
+
+    #[test]
+    fn a_captcha_pauses_the_search_until_continue() {
+        let jobs = jobs_with(&[JobState::Running, JobState::Queued]);
+        let handle = paused(&jobs);
+        let job = jobs.latest().unwrap();
+        assert_eq!(job.id, 1);
+        assert_eq!(job.verifications, 1);
+        assert!(job.challenge.as_deref().unwrap().contains("showcaptcha"));
+        assert!(jobs.busy("g1"));
+        assert!(
+            lock(&jobs.queue).running(),
+            "the queue waits behind a pause"
+        );
+        assert!(!jobs.resume(Some(2)), "only a paused search continues");
+        assert!(jobs.resume(None));
+        assert!(handle.join().unwrap());
+        let job = &jobs.list()[0];
+        assert_eq!(job.state, JobState::Running);
+        assert!(job.challenge.is_none());
+        assert!(!jobs.resume(Some(1)));
+    }
+
+    #[test]
+    fn stopping_a_paused_search_stops_it_without_a_failure() {
+        let jobs = jobs_with(&[JobState::Running]);
+        let handle = paused(&jobs);
+        assert!(jobs.stop(Some(1)));
+        assert!(!handle.join().unwrap());
+        let mut job = jobs.list()[0].clone();
+        finish(&mut job, Err(challenge().into()));
+        assert_eq!(job.state, JobState::Stopped);
+        assert!(job.error.is_none() && !job.can_retry);
+    }
+
+    #[test]
+    fn a_failed_search_can_be_tried_again_once() {
+        let jobs = jobs_with(&[JobState::Running, JobState::Failed]);
+        {
+            let mut queue = lock(&jobs.queue);
+            let slot = queue.get(2).unwrap();
+            let config = Config {
+                output: PathBuf::from("g2-dir"),
+                max_pages: 3,
+                ..Config::default()
+            };
+            slot.job.can_retry = true;
+            slot.again = Some((
+                config,
+                Task::Search {
+                    query: "fox".into(),
+                },
+            ));
+        }
+        assert!(jobs.retry(1).is_err(), "a running search is not retried");
+        let job = jobs.retry(2).unwrap();
+        assert_eq!((job.id, job.state, job.position), (3, JobState::Queued, 1));
+        assert_eq!((job.gallery.as_str(), job.max_pages), ("g2", 3));
+        assert_eq!(job.query.as_deref(), Some("fox"));
+        assert_eq!(jobs.list().len(), 2, "the failed entry is replaced");
+        assert!(jobs.retry(2).is_err());
+    }
+
+    #[test]
+    fn a_captcha_failure_can_be_retried() {
+        let mut job = Job::default();
+        finish(&mut job, Err(challenge().into()));
+        assert_eq!(job.state, JobState::Failed);
+        assert!(job.can_retry);
+        assert!(job.challenge.is_some());
     }
 }

@@ -26,34 +26,19 @@ function ago(seconds) {
 }
 
 function jobRow(current) {
-  const { title, detail, progress, stopping, challenge } = describeJob(current);
+  const { title, detail, progress, stopping } = describeJob(current);
   const text = element('div', { className: 'card-job-text' },
     element('span', { className: 'card-job-title', textContent: title }),
     element('span', { className: 'muted', textContent: detail, title: detail }));
   const row = element('div', { className: `card-job ${current.state}` }, text);
-  if (current.state === 'running') {
+  if (stopping) row.classList.add('stopping');
+  if (current.state === 'running' || current.state === 'verifying') {
     const fill = element('span');
     fill.style.width = `${progress * 100}%`;
     text.append(element('div', { className: 'bar' }, fill));
   }
-  if (isActiveJob(current)) {
-    const queued = current.state === 'queued';
-    const stop = element('button', {
-      type: 'button', className: 'chip',
-      textContent: stopping ? 'Stopping…' : queued ? 'Cancel' : 'Stop',
-      disabled: Boolean(stopping),
-      title: queued ? 'Remove from the queue' : 'Stop after the current download',
-    });
-    stop.addEventListener('click', () => {
-      stop.disabled = true;
-      stop.textContent = queued ? 'Cancelling…' : 'Stopping…';
-      stopJob(current.id);
-    });
-    row.append(stop);
-  }
-  if (challenge) {
-    row.append(element('a', { className: 'chip', href: challenge, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open CAPTCHA' }));
-  }
+  const actions = jobActions(current, () => onJobs(jobList, jobsOffline));
+  if (actions.length) row.append(element('div', { className: 'card-job-actions' }, ...actions));
   return row;
 }
 
