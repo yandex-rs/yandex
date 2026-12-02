@@ -13,7 +13,7 @@ limit = 100
 # Maximum results pages per online run (1–1000).
 max_pages = 2
 # Maximum size of a downloaded original, in MiB (1–128).
-max_image_mib = 20
+max_image_mib = 64
 # HTTP timeout for listing and original requests, in seconds (1–300).
 timeout_secs = 30
 # Minimum interval between archive HTTP request starts, in ms (0–60000).

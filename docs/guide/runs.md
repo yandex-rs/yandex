@@ -26,14 +26,14 @@ checkpointed gallery are already on disk. Rerun the same command to continue.
 | --- | ---: | ---: | --- |
 | `limit` / `--limit` | 100 | 1–100,000 | New distinct original URLs attempted per run, including failed downloads, reviewed or discarded files, and content duplicates. Already indexed URLs and URLs already tried in the run do not count. |
 | `max_pages` / `--max-pages` | 2 | 1–1,000 | Result-page loads per online run, not image downloads. |
-| `max_image_mib` | 20 | 1–128 | Maximum bytes per original, in MiB. |
+| `max_image_mib` | 64 | 1–128 | Maximum bytes per original, in MiB. |
 | `timeout_secs` | 30 | 1–300 | Timeout for a listing or original download, in seconds. |
 | `request_delay_ms` | 500 | 0–60,000 | Minimum interval between HTTP request starts, in milliseconds. |
 
 Downloads are sequential. Listing bodies and saved HTML files are capped at
-16 MiB. Decoding has fixed bounds: 8,192 pixels per side, 16 Mi pixels per
-image, and at most 256 frames and 64 Mi cumulative canvas pixels for
-animations. Raising `max_image_mib` does not raise those bounds.
+16 MiB. Decoding has fixed bounds: 32,768 pixels per side, 128 Mi pixels
+(about 134 megapixels) per image, and at most 256 frames and 64 Mi cumulative
+canvas pixels for animations. Raising `max_image_mib` does not raise those bounds.
 
 Supported formats are JPEG, PNG/APNG, GIF, WebP, and BMP. Files are never
 resized or re-encoded. Unavailable, invalid, unsupported, or oversized

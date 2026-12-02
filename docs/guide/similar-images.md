@@ -23,7 +23,9 @@ the gallery.
 Start from a picture on your computer instead of an archived image.
 
 - **In the browser** (with the [local server](./server)): click the upload icon
-  in the upper-right corner, or drop a picture anywhere on the page. On the
+  in the upper-right corner, drop a picture anywhere on the page, or paste one
+  from the clipboard with <kbd>Ctrl</kbd>+<kbd>V</kbd> (<kbd>⌘</kbd>+<kbd>V</kbd>
+  on a Mac). On the
   home page the picture starts a new gallery; inside a gallery it is added to
   that gallery. Or type the web address of a picture instead; the local server
   downloads it. The gallery opens on your picture while its similar images
@@ -36,7 +38,11 @@ Start from a picture on your computer instead of an archived image.
 
 The picture is stored in the archive like any other image (as `upload:<id>` in
 the index), and the CLI prints its image ID before searching. It is uploaded
-to Yandex the way the site’s “search by image” form does. JPEG, PNG, GIF, WebP, and BMP files up to `max_image_mib` are accepted.
+to Yandex the way the site’s “search by image” form does. JPEG, PNG, GIF, WebP, and BMP files up to `max_image_mib` are accepted,
+including large photos such as 4000×6000 or 108-megapixel camera files. A
+picture larger than 1600 pixels per side or 4 MiB (and any BMP) is sent to
+Yandex as a smaller JPEG copy with its orientation applied, which uploads faster
+and searches just as well; the archive keeps the original untouched.
 Later searches for the same picture upload it again, because it has no public
 URL.
 

@@ -61,7 +61,7 @@ docker run --rm -p 127.0.0.1:8787:8787 -v "$PWD/galleries:/data" ghcr.io/yandex-
 - **Offline gallery.** Justified grid, filters, sorting, a full-screen viewer
   that fits every screen, and light, dark, and system themes.
 - **Similar images.** Find similar images for any archived image, or upload a
-  picture of your own, then press <kbd>↓</kbd> to explore them, and again for
+  picture of your own (choose, drop, or paste it with Ctrl+V), then press <kbd>↓</kbd> to explore them, and again for
   *their* similar images. Results come from the Yandex image viewer’s related
   images first, then from reverse image search.
 - **Safe to stop.** Every image is checkpointed. Press Ctrl+C and the index and

@@ -75,7 +75,7 @@ impl Default for Config {
             domain: "yandex.com".into(),
             limit: DEFAULT_LIMIT,
             max_pages: DEFAULT_MAX_PAGES,
-            max_image_mib: 20,
+            max_image_mib: 64,
             timeout_secs: 30,
             request_delay_ms: 500,
             offline: false,

@@ -38,8 +38,9 @@ home page stays open so you can queue more.
 
 ## Search by image
 
-Click the upload icon in the upper-right corner, or drop a picture anywhere on
-the page. Choose the result pages and the maximum number of images; on the home
+Click the upload icon in the upper-right corner, drop a picture anywhere on the
+page, or paste one with <kbd>Ctrl</kbd>+<kbd>V</kbd> (<kbd>⌘</kbd>+<kbd>V</kbd>
+on a Mac), for example a screenshot or an image copied in a browser. Choose the result pages and the maximum number of images; on the home
 page you can also name the new gallery’s folder. The gallery opens on your
 picture, and its similar images appear while the search runs. See
 [Search by image](./similar-images#search-by-image).

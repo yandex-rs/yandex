@@ -1,9 +1,29 @@
-// "Search by image": pick or drop a picture, or give a picture's web address,
-// and find similar images. The library page puts it in a new gallery; a gallery
+// "Search by image": pick, drop, or paste a picture, or give a picture's web
+// address, and find similar images. The library page puts it in a new gallery; a gallery
 // adds it to itself. The dialog is built here so both pages share it.
 const UPLOAD_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp'];
 const UPLOAD_SETTINGS = 'yandex-gallery:upload-settings';
+const PASTE_KEY = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘V' : 'Ctrl+V';
+const DROP_HINT = `Drop, paste (${PASTE_KEY}), or click to choose a picture`;
 let upload = null;
+
+// The first picture on the clipboard, as a file with a useful name. Screenshots
+// and copied images arrive as "image.png"; name them after the moment instead.
+function pastedPicture(clipboard) {
+  const file = [...(clipboard?.files || [])].find(file => file.type.startsWith('image/'))
+    || [...(clipboard?.items || [])].find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
+  if (!file) return null;
+  if (file.name && file.name !== 'image.png' && file.name !== 'image') return file;
+  const now = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} `
+    + `${pad(now.getHours())}.${pad(now.getMinutes())}.${pad(now.getSeconds())}`;
+  const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+  return new File([file], `Pasted ${stamp}.${ext}`, { type: file.type, lastModified: Date.now() });
+}
+
+const isTextField = target => target instanceof HTMLElement
+  && (target.isContentEditable || target.matches('textarea, input:not([type=file]):not([type=button]):not([type=submit])'));
 
 // Show the upload button and accept dropped pictures. `options`:
 // { button, endpoint, newGallery, maxBytes, defaults(), onStarted(job) }.
@@ -21,13 +41,45 @@ function enableUpload(options) {
     event.preventDefault();
     openUpload(event.dataTransfer.files[0]);
   });
+  // Paste a picture anywhere to search by it; inside the dialog it replaces
+  // the chosen one. Text pastes into fields are left alone.
+  document.addEventListener('paste', event => {
+    const { dialog } = upload.dialog;
+    const blocked = [...document.querySelectorAll('dialog[open]')].some(open => open !== dialog);
+    if (blocked) return;
+    const file = pastedPicture(event.clipboardData);
+    if (file) {
+      event.preventDefault();
+      openUpload(file);
+      return;
+    }
+    if (!dialog.open || isTextField(event.target)) return;
+    const text = event.clipboardData?.getData('text/plain').trim() || '';
+    event.preventDefault();
+    if (/^https?:\/\/\S+$/i.test(text)) {
+      clearFile();
+      upload.dialog.address.value = text;
+      upload.dialog.address.focus();
+      updateSubmit();
+    } else {
+      showUploadError('The clipboard has no picture. Copy an image or its web address, then paste again.');
+    }
+  });
 }
 
 function buildUploadDialog(newGallery) {
   const input = element('input', { type: 'file', accept: UPLOAD_TYPES.join(','), hidden: true });
   const picture = element('img', { alt: '', hidden: true });
-  const hint = element('span', { className: 'drop-hint', textContent: 'Choose a picture or drop it here' });
-  const drop = element('label', { className: 'drop' }, input, picture, hint);
+  const icon = element('span', { className: 'drop-icon' },
+    svg('<path d="M4 16l4.6-4.6a2 2 0 0 1 2.8 0L16 16m-2-2 1.6-1.6a2 2 0 0 1 2.8 0L20 14M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm10.5 2.5h.01"/>'));
+  const hint = element('span', { className: 'drop-hint', textContent: DROP_HINT });
+  const details = element('span', { className: 'drop-details', hidden: true });
+  const remove = element('button', {
+    type: 'button', className: 'drop-remove', title: 'Remove the picture', hidden: true,
+  }, svg('<path d="M6 6l12 12M18 6 6 18"/>'));
+  remove.setAttribute('aria-label', 'Remove the picture');
+  const drop = element('label', { className: 'drop', tabIndex: 0 }, input, icon, picture, hint, details, remove);
+  drop.setAttribute('aria-label', DROP_HINT);
   const field = (label, props) => {
     const control = element('input', props);
     return [element('label', { className: props.type === 'number' ? 'field' : 'field field-wide' },
@@ -56,6 +108,22 @@ function buildUploadDialog(newGallery) {
   document.body.append(dialog);
 
   input.addEventListener('change', () => chooseFile(input.files[0]));
+  // The file input is hidden, so the drop zone itself takes the keyboard.
+  drop.addEventListener('keydown', event => {
+    if (event.target !== drop || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    input.click();
+  });
+  remove.addEventListener('click', event => {
+    event.preventDefault();
+    clearFile();
+    drop.focus();
+  });
+  picture.addEventListener('load', () => {
+    if (!upload.file) return;
+    const size = `${picture.naturalWidth.toLocaleString()} × ${picture.naturalHeight.toLocaleString()}`;
+    details.textContent = `${size} · ${formatBytes(upload.file.size)}`;
+  });
   drop.addEventListener('dragover', event => {
     event.preventDefault();
     drop.classList.add('dragging');
@@ -70,6 +138,7 @@ function buildUploadDialog(newGallery) {
   // An address and a chosen file are alternatives: typing one drops the other.
   address.addEventListener('input', () => {
     if (address.value.trim()) clearFile();
+    updateSubmit();
   });
   form.addEventListener('input', () => {
     error.hidden = true;
@@ -86,7 +155,7 @@ function buildUploadDialog(newGallery) {
     event.preventDefault();
     sendUpload();
   });
-  return { dialog, input, picture, hint, address, name, pages, limit, error, submit };
+  return { dialog, drop, input, icon, picture, hint, details, remove, address, name, pages, limit, error, submit };
 }
 
 function showUploadError(message) {
@@ -94,19 +163,32 @@ function showUploadError(message) {
   upload.dialog.error.hidden = false;
 }
 
+// The submit button names what will happen: an upload or a download.
+function updateSubmit() {
+  const { address, submit } = upload.dialog;
+  if (submit.disabled) return;
+  submit.textContent = !upload.file && address.value.trim() ? 'Download and search' : 'Upload and search';
+}
+
 function clearFile() {
-  const { input, picture, hint } = upload.dialog;
+  const { drop, input, icon, picture, hint, details, remove } = upload.dialog;
   upload.file = null;
   input.value = '';
   picture.hidden = true;
   picture.removeAttribute('src');
-  hint.textContent = 'Choose a picture or drop it here';
+  icon.hidden = false;
+  hint.textContent = DROP_HINT;
+  details.hidden = true;
+  details.textContent = '';
+  remove.hidden = true;
+  drop.classList.remove('has-file');
   if (upload.preview) URL.revokeObjectURL(upload.preview);
   upload.preview = null;
+  updateSubmit();
 }
 
 function chooseFile(file) {
-  const { picture, hint, error, address } = upload.dialog;
+  const { drop, icon, picture, hint, details, remove, error, address } = upload.dialog;
   error.hidden = true;
   if (!file) return;
   // Some systems report no type (often for WebP or BMP); trust the extension then.
@@ -127,12 +209,24 @@ function chooseFile(file) {
   upload.preview = URL.createObjectURL(file);
   picture.src = upload.preview;
   picture.hidden = false;
+  icon.hidden = true;
   hint.textContent = file.name;
+  hint.title = file.name;
+  details.textContent = formatBytes(file.size);
+  details.hidden = false;
+  remove.hidden = false;
+  drop.classList.add('has-file');
+  updateSubmit();
 }
 
 function openUpload(file) {
   if (!upload) return;
   const { dialog, address, name, pages, limit, error, submit } = upload.dialog;
+  // Opening it again (a second paste) keeps what was typed; only the picture changes.
+  if (dialog.open && file) {
+    chooseFile(file);
+    return;
+  }
   const saved = stored.get(UPLOAD_SETTINGS);
   const defaults = upload.options.defaults();
   clearFile();
@@ -142,10 +236,12 @@ function openUpload(file) {
   limit.value = saved?.limit || defaults.limit;
   error.hidden = true;
   submit.disabled = false;
-  submit.textContent = 'Upload and search';
+  updateSubmit();
   if (!dialog.open) dialog.showModal();
-  if (file) chooseFile(file);
-  else address.focus();
+  if (file) {
+    chooseFile(file);
+    submit.focus();
+  } else upload.dialog.drop.focus();
 }
 
 async function sendUpload() {
@@ -188,6 +284,6 @@ async function sendUpload() {
   } catch (error) {
     showUploadError(error.message || String(error));
     submit.disabled = false;
-    submit.textContent = 'Upload and search';
+    updateSubmit();
   }
 }

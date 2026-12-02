@@ -2,15 +2,24 @@ use std::io::Cursor;
 
 use anyhow::{Context, Result, bail, ensure};
 use image::{
-    AnimationDecoder, Frames, ImageDecoder, ImageFormat, ImageReader, Limits,
-    codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder},
+    AnimationDecoder, DynamicImage, Frames, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb,
+    RgbImage,
+    codecs::{gif::GifDecoder, jpeg::JpegEncoder, png::PngDecoder, webp::WebPDecoder},
 };
 use serde::{Deserialize, Serialize};
 
 const MAX_FILE_BYTES: usize = 128 * 1024 * 1024;
-const MAX_SIDE: u32 = 8192;
-const MAX_PIXELS: u64 = 16 * 1024 * 1024;
-const MAX_ALLOC: u64 = 256 * 1024 * 1024;
+// Large enough for 108-megapixel phone photos and wide panoramas. Only one
+// image is decoded at a time, so the allocation bound is the peak per check.
+const MAX_SIDE: u32 = 32_768;
+const MAX_PIXELS: u64 = 128 * 1024 * 1024;
+const MAX_ALLOC: u64 = 1024 * 1024 * 1024;
+/// The longest side of the copy uploaded for a reverse image search. Yandex
+/// compares pictures at a much smaller size, so more pixels only slow uploads.
+const SEARCH_SIDE: u32 = 1600;
+/// Pictures within [`SEARCH_SIDE`] are still re-encoded above this size.
+const SEARCH_BYTES: usize = 4 * 1024 * 1024;
+const SEARCH_QUALITY: u8 = 90;
 const MAX_FRAMES: u64 = 256;
 const MAX_ANIMATION_PIXELS: u64 = 64 * 1024 * 1024;
 
@@ -84,7 +93,8 @@ fn checked_dimensions(decoder: &impl ImageDecoder) -> Result<(u32, u32)> {
         (1..=MAX_SIDE).contains(&width)
             && (1..=MAX_SIDE).contains(&height)
             && u64::from(width) * u64::from(height) <= MAX_PIXELS,
-        "image dimensions {width}×{height} exceed validation limits"
+        "the image is {width}×{height}; at most {MAX_SIDE} pixels per side and {} megapixels are supported",
+        MAX_PIXELS / 1_000_000
     );
     Ok((width, height))
 }
@@ -278,6 +288,43 @@ pub fn inspect(bytes: &[u8], rules: &FileRules) -> Result<Inspection> {
     })
 }
 
+/// A copy of a picture suited to Yandex's reverse image search, or `None` when
+/// the original can be uploaded as it is. Large, heavy, or BMP pictures become
+/// a JPEG whose longest side is at most [`SEARCH_SIDE`], with the EXIF
+/// orientation applied and transparency flattened onto white. Animations
+/// keep only their first frame. The archived original is never changed.
+pub(crate) fn search_copy(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    let format = image::guess_format(bytes).context("unrecognized image format")?;
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(limits());
+    let mut decoder = reader.into_decoder()?;
+    let (width, height) = checked_dimensions(&decoder)?;
+    if width.max(height) <= SEARCH_SIDE && bytes.len() <= SEARCH_BYTES && format != ImageFormat::Bmp
+    {
+        return Ok(None);
+    }
+    let orientation = decoder.orientation()?;
+    let mut picture = DynamicImage::from_decoder(decoder)?;
+    picture.apply_orientation(orientation);
+    if picture.width().max(picture.height()) > SEARCH_SIDE {
+        picture = picture.thumbnail(SEARCH_SIDE, SEARCH_SIDE);
+    }
+    let flat = if picture.color().has_alpha() {
+        let rgba = picture.to_rgba8();
+        RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+            let [r, g, b, a] = rgba.get_pixel(x, y).0;
+            let over =
+                |c: u8| ((u16::from(c) * u16::from(a) + 255 * (255 - u16::from(a))) / 255) as u8;
+            Rgb([over(r), over(g), over(b)])
+        })
+    } else {
+        picture.to_rgb8()
+    };
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, SEARCH_QUALITY).encode_image(&flat)?;
+    Ok(Some(out))
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -374,5 +421,67 @@ pub(super) mod tests {
         png.truncate(png.len() - 12);
         assert!(inspect(&png, &rules).is_err());
         assert!(inspect(&raster_fixture(ImageFormat::Bmp, MAX_SIDE + 1), &rules).is_err());
+    }
+
+    #[test]
+    fn accepts_large_pictures() {
+        // Wider than the old 8,192-pixel bound, and a 4000×6000 photo's pixel count.
+        let wide = raster_fixture(ImageFormat::Png, 20_000);
+        assert_eq!(inspect(&wide, &FileRules::default()).unwrap().width, 20_000);
+        assert!(checked_dimensions_of(4000, 6000).is_ok());
+        assert!(checked_dimensions_of(40_000, 2).is_err());
+        assert!(checked_dimensions_of(16_000, 16_000).is_err());
+    }
+
+    fn checked_dimensions_of(width: u32, height: u32) -> Result<(u32, u32)> {
+        let bytes = raster_fixture(ImageFormat::Png, 1);
+        let decoder = PngDecoder::new(Cursor::new(&bytes[..])).unwrap();
+        struct Sized<D>(D, u32, u32);
+        impl<D: ImageDecoder> ImageDecoder for Sized<D> {
+            fn dimensions(&self) -> (u32, u32) {
+                (self.1, self.2)
+            }
+            fn color_type(&self) -> image::ColorType {
+                self.0.color_type()
+            }
+            fn read_image(self, buf: &mut [u8]) -> image::ImageResult<()> {
+                self.0.read_image(buf)
+            }
+            fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> image::ImageResult<()> {
+                (*self).read_image(buf)
+            }
+        }
+        checked_dimensions(&Sized(decoder, width, height))
+    }
+
+    #[test]
+    fn small_pictures_are_uploaded_as_they_are() {
+        for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP] {
+            assert!(search_copy(&raster_fixture(format, 3)).unwrap().is_none());
+        }
+        assert!(search_copy(&gif(2)).unwrap().is_none());
+    }
+
+    #[test]
+    fn large_pictures_get_a_smaller_jpeg_copy_for_search() {
+        let mut out = Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(4000, 600)
+            .write_to(&mut out, ImageFormat::Png)
+            .unwrap();
+        let copy = search_copy(out.get_ref()).unwrap().unwrap();
+        let info = inspect(&copy, &FileRules::default()).unwrap();
+        assert_eq!(
+            (info.mime, info.width, info.height),
+            ("image/jpeg", 1600, 240)
+        );
+        // Transparency is flattened onto white, not black.
+        let pixel = image::load_from_memory(&copy).unwrap().to_rgb8()[(10, 10)];
+        assert!(pixel.0.iter().all(|&c| c > 240), "{pixel:?}");
+        // BMP is uncompressed, so even a small one is re-encoded.
+        let bmp = search_copy(&raster_fixture(ImageFormat::Bmp, 3))
+            .unwrap()
+            .unwrap();
+        assert_eq!(image::guess_format(&bmp).unwrap(), ImageFormat::Jpeg);
+        assert!(search_copy(b"not an image").is_err());
     }
 }

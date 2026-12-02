@@ -9,7 +9,7 @@ use super::{Challenge, Progress, Report, Stop, archive_source};
 use crate::{
     Config,
     discovery::{Mode, NoRelatedFeed, Source, is_challenge, is_http},
-    storage::{Archive, Seed},
+    storage::{Archive, Seed, search_copy},
     transport::{Http, Transport},
 };
 
@@ -149,10 +149,14 @@ fn by_upload(
     progress: &mut impl FnMut(Progress),
     retry: &mut impl FnMut(&Challenge) -> bool,
 ) -> Result<Report> {
-    let bytes = fs::read(&seed.file).context("read the image to upload")?;
+    let original = fs::read(&seed.file).context("read the image to upload")?;
+    // Large pictures are sent as a smaller JPEG copy; the archive keeps the original.
+    let (bytes, mime) = match search_copy(&original).context("prepare the image to upload")? {
+        Some(copy) => (copy, "image/jpeg"),
+        None => (original, seed.mime.as_str()),
+    };
     progress(Progress::UploadingImage);
-    let response =
-        transport.post_image(&Source::upload_url(&config.domain)?, &bytes, &seed.mime)?;
+    let response = transport.post_image(&Source::upload_url(&config.domain)?, &bytes, mime)?;
     let body = String::from_utf8_lossy(&response.body);
     if is_challenge(&response.url, &body) {
         return Err(Challenge {

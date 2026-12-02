@@ -29,6 +29,8 @@ use self::{
     media::extension,
 };
 
+pub(crate) use self::media::search_copy;
+
 pub use self::{
     gallery::Summary,
     manage::Manage,
