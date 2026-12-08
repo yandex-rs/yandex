@@ -167,7 +167,8 @@ impl Archive {
         let path = local_path(dir, image).context("seed image has no local file")?;
         Ok(Seed {
             original: Url::parse(&image.url).context("invalid original URL for archived seed")?,
-            text: crate::gallery::query_title(&image.source),
+            // The full text: the viewer's related images depend on the exact query.
+            text: crate::gallery::query_text(&image.source),
             file: dir.join(path),
             mime: image.mime.clone(),
         })

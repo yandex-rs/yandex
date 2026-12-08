@@ -17,6 +17,7 @@ mod routes;
 use std::{
     fs,
     net::{IpAddr, SocketAddr},
+    panic::{self, AssertUnwindSafe},
     thread,
 };
 
@@ -84,7 +85,11 @@ pub fn serve(config: &Config, bind: SocketAddr, ready: impl FnOnce(&str)) -> Res
         for _ in 0..WORKERS {
             scope.spawn(|| {
                 for mut request in server.incoming_requests() {
-                    let response = handle(&state, &mut request);
+                    // A panic answers this request with an error instead of
+                    // ending the worker thread for every later request.
+                    let response =
+                        panic::catch_unwind(AssertUnwindSafe(|| handle(&state, &mut request)))
+                            .unwrap_or_else(|_| text(500, "internal server error"));
                     let _ = request.respond(response);
                 }
             });

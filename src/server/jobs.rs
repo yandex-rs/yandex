@@ -304,6 +304,9 @@ impl Jobs {
     /// Queue a failed search again with its settings. The failed entry is
     /// replaced by the new one.
     pub(super) fn retry(&self, id: u64) -> Result<Job> {
+        // The entry is removed before it is queued again; no other launch may
+        // fill the last place in the queue in between.
+        let _launching = self.launching();
         let (mut config, task, gallery) = {
             let mut queue = lock(&self.queue);
             let index = queue

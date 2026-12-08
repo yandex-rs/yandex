@@ -179,6 +179,9 @@ pub(super) fn gallery_route(
         },
         (Method::Post, "/api/similar") => {
             started(read_json::<SimilarRequest>(request).and_then(|parsed| {
+                // An upload into this gallery checks that it is idle and then
+                // writes to it; do not start a search in between.
+                let _launching = jobs.launching();
                 let target = Target {
                     dir: dir.to_owned(),
                     gallery: name.to_owned(),

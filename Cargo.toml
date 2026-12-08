@@ -45,5 +45,6 @@ tempfile = "3"
 opt-level = "z"
 lto = true
 codegen-units = 1
-panic = "abort"
+# Keep unwinding: the server catches a panic in one search or request and keeps
+# running, which `panic = "abort"` would turn into exiting the whole process.
 strip = true

@@ -135,12 +135,17 @@ pub(crate) fn gallery_title(source: &str) -> Option<String> {
     })
 }
 
-/// The search text of a Yandex results URL.
+/// The search text of a Yandex results URL, shortened for a title.
 pub(crate) fn query_title(source: &str) -> Option<String> {
+    query_text(source).map(|text| text.chars().take(120).collect())
+}
+
+/// The complete search text of a Yandex results URL, to search with again.
+pub(crate) fn query_text(source: &str) -> Option<String> {
     Url::parse(source).ok().and_then(|url| {
         url.query_pairs()
             .find(|(key, value)| key == "text" && !value.trim().is_empty())
-            .map(|(_, text)| text.trim().chars().take(120).collect())
+            .map(|(_, text)| text.trim().to_owned())
     })
 }
 
@@ -266,6 +271,16 @@ pub(crate) mod tests {
             data["items"][0]["notes"][0],
             "</script><script>alert(1)</script>\u{2028}"
         );
+    }
+
+    #[test]
+    fn titles_are_shortened_but_search_text_is_kept_whole() {
+        let query = "fox ".repeat(50);
+        let mut source = Url::parse("https://yandex.com/images/search").unwrap();
+        source.query_pairs_mut().append_pair("text", &query);
+        assert_eq!(query_title(source.as_str()).unwrap().chars().count(), 120);
+        assert_eq!(query_text(source.as_str()).unwrap(), query.trim());
+        assert!(query_text("upload:fox.png").is_none());
     }
 
     #[test]
