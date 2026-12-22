@@ -151,13 +151,13 @@ impl ProgressView {
     }
 
     /// A line that stays in the scrollback above the status line.
-    pub(crate) fn line(&mut self, text: &str) {
+    fn line(&mut self, text: &str) {
         self.clear();
         eprintln!("yandex: {text}");
     }
 
-    /// Remove the status line so the summary starts on a clean line.
-    pub(crate) fn clear(&mut self) {
+    /// Remove the status line.
+    fn clear(&mut self) {
         if self.status_shown {
             eprint!("{CLEAR_LINE}");
             let _ = io::stderr().flush();
@@ -202,6 +202,13 @@ impl ProgressView {
             }
         }
         line
+    }
+}
+
+/// Leave a clean line for the summary, or for an error.
+impl Drop for ProgressView {
+    fn drop(&mut self) {
+        self.clear();
     }
 }
 

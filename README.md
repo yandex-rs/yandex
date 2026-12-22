@@ -106,7 +106,7 @@ use yandex::{archive, Config};
 
 fn main() -> anyhow::Result<()> {
     let config = Config::from_toml("limit = 25\noffline = true")?;
-    let report = archive("Macro photography nature", &config)?;
+    let report = archive("Macro photography nature", &config, &mut ())?;
     println!("Saved {}; queued for review: {}", report.saved, report.review);
     Ok(())
 }

@@ -7,7 +7,7 @@ use yandex::{archive, Config};
 
 fn main() -> anyhow::Result<()> {
     let config = Config::from_toml("limit = 25\noffline = true")?;
-    let report = archive("Macro photography nature", &config)?;
+    let report = archive("Macro photography nature", &config, &mut ())?;
     println!("Saved {}; queued for review: {}", report.saved, report.review);
     Ok(())
 }
@@ -20,16 +20,37 @@ index checkpoints stay on disk if a run stops.
 
 | Function | Purpose |
 | --- | --- |
-| `archive(input, &config)` | Archive a query or URL. |
-| `archive_with_progress(input, &config, progress)` | Same, with synchronous `Progress` callbacks. |
-| `archive_with_challenge_retry(input, &config, progress, retry)` | Same, with a callback that decides whether to retry a verification challenge. |
-| `archive_similar(image_id, url, &config, progress, retry)` | Archive images similar to an archived image: the image viewer’s related images first, then reverse image search. |
-| `archive_similar_to_file(path, &config, progress, retry)` | Add a local picture to the archive and archive images similar to it; returns its image ID with the report. |
-| `import_picture(path, &config)` | Add a local picture to the archive without searching; returns its image ID. Repeating it returns the same ID. |
-| `archive_saved_page(url, html, &config, progress)` | Import a browser-saved results page. |
-| `archive_saved_similar_page(image_id, url, html, &config, progress)` | Import saved similar results for an archived image. |
+| `archive(input, &config, &mut observer)` | Archive a query or URL. |
+| `archive_similar(image_id, url, &config, &mut observer)` | Archive images similar to an archived image: the image viewer’s related images first, then reverse image search. |
+| `import_picture(path, &config)` | Add a local picture to the archive without searching; returns its image ID, for `archive_similar`. Repeating it returns the same ID. |
+| `archive_saved_page(url, html, similar_to, &config, &mut observer)` | Import a browser-saved results page. With the ID of an archived image in `similar_to`, import saved similar results for it. |
 | `generate_offline(dir)` | Rebuild `index.html` from `index.json`. |
 | `serve(&config, bind, ready)` | Run the [local server](../guide/server) for the galleries in `config.output`. |
+
+## Follow a run
+
+The last argument is an `Observer`. Pass `&mut ()` to ignore progress and stop
+at a verification challenge, or implement the trait. Both methods are optional:
+
+```rust
+use yandex::{Challenge, Observer, Progress};
+
+struct Console;
+
+impl Observer for Console {
+    fn progress(&mut self, event: Progress) {
+        eprintln!("{event:?}");
+    }
+
+    fn retry_challenge(&mut self, challenge: &Challenge) -> bool {
+        eprintln!("Solve the CAPTCHA at {}, then press Enter", challenge.url);
+        std::io::stdin().read_line(&mut String::new()).is_ok()
+    }
+}
+```
+
+Return `true` from `retry_challenge` to repeat the blocked request with the
+same HTTP client. A request is repeated at most three times.
 
 ## Stop a run
 
@@ -42,7 +63,7 @@ stops after the current request and returns a `Report` with
 let config = yandex::Config::default();
 let stop = config.interrupt.clone();
 ctrlc::set_handler(move || stop.trigger())?;
-let report = yandex::archive("Macro photography nature", &config)?;
+let report = yandex::archive("Macro photography nature", &config, &mut ())?;
 ```
 
 ## Types
@@ -51,6 +72,7 @@ let report = yandex::archive("Macro photography nature", &config)?;
 | --- | --- |
 | `Config` | All settings; `Config::from_toml` parses a settings file. |
 | `Report`, `Stop` | The result of a run and why it ended. |
+| `Observer` | Receives progress and decides whether to retry a challenge. |
 | `Progress`, `Outcome` | Progress events and the outcome of each original. |
 | `Challenge` | The error for a verification challenge; downcast to read its URL. |
 | `Interrupt` | A shared flag that stops a run at the next safe point. |

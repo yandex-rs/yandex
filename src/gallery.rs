@@ -8,9 +8,14 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use crate::config::{DEFAULT_LIMIT, DEFAULT_MAX_PAGES};
+use crate::{
+    config::{DEFAULT_LIMIT, DEFAULT_MAX_PAGES},
+    discovery::search_text,
+    storage::UPLOAD_SCHEME,
+};
 
 pub(crate) const HTML_NAME: &str = "index.html";
+const MAX_TITLE: usize = 120;
 
 const TEMPLATE: &str = include_str!("gallery/page.html");
 // Each stylesheet and script is a plain file under `gallery/`, joined at
@@ -129,24 +134,19 @@ pub(crate) fn render(page: &Page<'_>) -> anyhow::Result<String> {
 /// A gallery's title: the search text, or the name of an uploaded picture.
 pub(crate) fn gallery_title(source: &str) -> Option<String> {
     query_title(source).or_else(|| {
-        let name = source.strip_prefix("upload:")?;
-        let name = percent_encoding::percent_decode_str(name).decode_utf8_lossy();
+        let url = Url::parse(source).ok()?;
+        if url.scheme() != UPLOAD_SCHEME {
+            return None;
+        }
+        let name = percent_encoding::percent_decode_str(url.path()).decode_utf8_lossy();
         Some(format!("Similar to {}", name.trim()))
     })
 }
 
 /// The search text of a Yandex results URL, shortened for a title.
 pub(crate) fn query_title(source: &str) -> Option<String> {
-    query_text(source).map(|text| text.chars().take(120).collect())
-}
-
-/// The complete search text of a Yandex results URL, to search with again.
-pub(crate) fn query_text(source: &str) -> Option<String> {
-    Url::parse(source).ok().and_then(|url| {
-        url.query_pairs()
-            .find(|(key, value)| key == "text" && !value.trim().is_empty())
-            .map(|(_, text)| text.trim().to_owned())
-    })
+    let text = search_text(&Url::parse(source).ok()?)?;
+    Some(text.chars().take(MAX_TITLE).collect())
 }
 
 /// The CSP hash for an inline script.
@@ -278,9 +278,16 @@ pub(crate) mod tests {
         let query = "fox ".repeat(50);
         let mut source = Url::parse("https://yandex.com/images/search").unwrap();
         source.query_pairs_mut().append_pair("text", &query);
-        assert_eq!(query_title(source.as_str()).unwrap().chars().count(), 120);
-        assert_eq!(query_text(source.as_str()).unwrap(), query.trim());
-        assert!(query_text("upload:fox.png").is_none());
+        assert_eq!(
+            query_title(source.as_str()).unwrap().chars().count(),
+            MAX_TITLE
+        );
+        assert_eq!(search_text(&source).unwrap(), query.trim());
+        assert!(query_title("upload:fox.png").is_none());
+        assert_eq!(
+            gallery_title("upload:Red%20fox.png").unwrap(),
+            "Similar to Red fox.png"
+        );
     }
 
     #[test]

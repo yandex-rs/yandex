@@ -1,3 +1,5 @@
+//! The archive index file.
+
 use std::{
     collections::BTreeMap,
     fs::{self, File},
@@ -8,8 +10,9 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use url::Url;
 
-use super::{Disposition, ImageType, durable::atomic_write};
+use super::{Disposition, Format, INDEX_NAME, durable::atomic_write, media::ImageType};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Entry {
@@ -17,7 +20,7 @@ pub(super) struct Entry {
     pub(super) url: String,
     pub(super) sha256: String,
     pub(super) bytes: usize,
-    pub(super) mime: String,
+    pub(super) mime: Format,
     pub(super) width: u32,
     pub(super) height: u32,
     pub(super) image_type: ImageType,
@@ -46,7 +49,20 @@ pub(super) struct Index {
     pub(super) similar: BTreeMap<String, Vec<String>>,
 }
 
-pub(super) const INDEX_NAME: &str = "index.json";
+const VERSION: u32 = 1;
+
+impl Index {
+    /// An empty index for an archive started from `source`.
+    pub(super) fn new(source: &Url) -> Self {
+        Self {
+            version: VERSION,
+            source: source.to_string(),
+            entries: Vec::new(),
+            aliases: Vec::new(),
+            similar: BTreeMap::new(),
+        }
+    }
+}
 
 pub(super) fn read_index(dir: &Path) -> Result<Index> {
     let path = dir.join(INDEX_NAME);
@@ -57,7 +73,7 @@ pub(super) fn read_index(dir: &Path) -> Result<Index> {
     let index: Index = serde_json::from_reader(BufReader::new(File::open(&path)?))
         .with_context(|| format!("read {}", path.display()))?;
     ensure!(
-        index.version == 1,
+        index.version == VERSION,
         "unsupported archive index version {}",
         index.version
     );

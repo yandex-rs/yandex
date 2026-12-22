@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::{
     gallery::{SHARED_SCRIPT, SHARED_STYLE, favicon, fill, query_title, script_hash},
-    storage::{Archive, Summary},
+    storage::{Archive, INDEX_NAME, Summary},
 };
 
 /// The URL name of an archive stored directly in the served folder.
@@ -59,7 +59,7 @@ impl Library {
                 let dir = self.resolve(&name)?;
                 let summary = Archive::summary(&dir).ok()?;
                 Some(Gallery {
-                    updated: modified(&dir.join("index.json")),
+                    updated: modified(&dir.join(INDEX_NAME)),
                     name,
                     summary,
                 })
@@ -78,7 +78,7 @@ impl Library {
         } else {
             return None;
         };
-        fs::symlink_metadata(dir.join("index.json"))
+        fs::symlink_metadata(dir.join(INDEX_NAME))
             .is_ok_and(|metadata| metadata.is_file())
             .then_some(dir)
     }

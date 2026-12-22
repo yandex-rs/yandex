@@ -14,6 +14,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use tiny_http::{Header, Request, Response};
 
+use crate::{hex, storage::MediaPath};
+
 pub(super) type Reply = Response<Cursor<Vec<u8>>>;
 
 const TOKEN_HEADER: &str = "X-Archive-Token";
@@ -95,35 +97,12 @@ pub(super) fn token() -> String {
         .unwrap_or_default();
     seed.update(now.as_nanos().to_le_bytes());
     seed.update(std::process::id().to_le_bytes());
-    seed.finalize()[..16]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex::encode(&seed.finalize()[..16])
 }
 
-/// Map a request path to an archived media file, accepting only the archive's naming scheme.
-pub(super) fn media(path: &str) -> Option<(&str, &'static str)> {
-    let relative = path.strip_prefix('/')?;
-    let (group, name) = relative.split_once('/')?;
-    if group != "images" && group != "review" {
-        return None;
-    }
-    let (stem, ext) = name.rsplit_once('.')?;
-    let (hash, serial) = stem
-        .split_once('-')
-        .map_or((stem, None), |(a, b)| (a, Some(b)));
-    let valid = hash.len() == 64
-        && hash.bytes().all(|b| b.is_ascii_hexdigit())
-        && serial.is_none_or(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
-    let mime = match ext {
-        "jpg" => "image/jpeg",
-        "png" => "image/png",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "bmp" => "image/bmp",
-        _ => return None,
-    };
-    valid.then_some((relative, mime))
+/// The type of an archived media file, for paths in the archive's naming scheme only.
+pub(super) fn media(path: &str) -> Option<&'static str> {
+    MediaPath::parse(path).map(|media| media.format.mime())
 }
 
 /// Let a served gallery talk to this server and tell it the token.
@@ -263,25 +242,6 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(error_of(upload).0, 413);
-    }
-
-    #[test]
-    fn serves_only_archive_media_names() {
-        let id = "a".repeat(64);
-        assert_eq!(
-            media(&format!("/images/{id}.png")),
-            Some((&*format!("images/{id}.png"), "image/png"))
-        );
-        assert!(media(&format!("/review/{id}-2.jpg")).is_some());
-        for path in [
-            "/images/../index.json".to_owned(),
-            format!("/other/{id}.png"),
-            format!("/images/{id}.svg"),
-            format!("/images/{id}-.png"),
-            "/images/short.png".to_owned(),
-        ] {
-            assert!(media(&path).is_none(), "{path}");
-        }
     }
 
     #[test]

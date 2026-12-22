@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use anyhow::{Result, ensure};
 use serde::Deserialize;
@@ -31,7 +31,8 @@ pub struct SearchFilters {
 }
 
 impl SearchFilters {
-    pub(crate) fn query(&self) -> BTreeMap<String, String> {
+    /// The configured filters as Yandex query parameters.
+    pub(crate) fn params(&self) -> impl Iterator<Item = (&'static str, &str)> {
         [
             ("iorient", &self.orientation),
             ("type", &self.kind),
@@ -40,8 +41,7 @@ impl SearchFilters {
             ("itype", &self.format),
         ]
         .into_iter()
-        .filter_map(|(key, value)| Some((key.into(), value.clone()?)))
-        .collect()
+        .filter_map(|(key, value)| Some((key, value.as_deref()?)))
     }
 }
 
@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(example.timeout_secs, default.timeout_secs);
         assert_eq!(example.request_delay_ms, default.request_delay_ms);
         assert_eq!(example.offline, default.offline);
-        assert!(example.search.query().is_empty());
+        assert!(example.search.params().next().is_none());
         assert!(example.files.allowed_formats.is_empty());
         assert!(example.files.allowed_types.is_empty());
         assert!(example.evaluation.is_none());

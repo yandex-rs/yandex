@@ -9,6 +9,8 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 
+use super::{Disposition, Format};
+
 const STAGING_PREFIX: &str = ".archive-";
 const STAGING_SUFFIX: &str = ".tmp";
 
@@ -130,10 +132,11 @@ pub(super) fn store_original(
     dir: &Path,
     group: &str,
     hash: &str,
-    ext: &str,
+    format: Format,
     bytes: &[u8],
 ) -> Result<String> {
     let folder = dir.join(group);
+    let ext = format.extension();
     match fs::create_dir(&folder) {
         Ok(()) => sync_directory(dir)?,
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -175,7 +178,11 @@ pub(super) fn store_original(
 /// Remove staging files left by a process that was killed mid-write. Call
 /// only while holding the archive lock, so no live writer owns them.
 pub(super) fn remove_stale_staging(dir: &Path) {
-    for folder in [dir.to_owned(), dir.join("images"), dir.join("review")] {
+    let groups = [Disposition::Keep, Disposition::Review]
+        .into_iter()
+        .filter_map(Disposition::directory)
+        .map(|group| dir.join(group));
+    for folder in std::iter::once(dir.to_owned()).chain(groups) {
         let Ok(entries) = fs::read_dir(&folder) else {
             continue;
         };

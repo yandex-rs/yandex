@@ -1,17 +1,18 @@
 use std::{collections::VecDeque, fs, io::Cursor, path::PathBuf};
 
+use anyhow::bail;
 use image::{ImageFormat, Rgb, RgbImage};
+use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use url::Url;
 
+use super::{pipeline::Evaluate, similar::search_similar, *};
 use crate::{
-    Rejection,
-    transport::{MAX_CHALLENGE_RETRIES, RequestKind, Response},
+    Challenge, Outcome, Progress, Rejection,
+    evaluation::Evaluation,
+    transport::{MAX_CHALLENGE_RETRIES, Request, Response},
 };
-use anyhow::bail;
-use reqwest::StatusCode;
-
-use super::*;
 
 const ORIGINAL: &str = "https://origin.example/original";
 const MIRROR: &str = "https://mirror.example/copy";
@@ -20,20 +21,47 @@ const THIRD: &str = "https://origin.example/third";
 const THUMBNAIL: &str = "https://thumb.example/preview.jpg";
 const IMAGE_MIB: usize = 3;
 
+fn run_with(
+    source: &Source,
+    config: &Config,
+    evaluate: Option<&Evaluate<'_>>,
+    transport: &mut impl Transport,
+    observer: &mut impl Observer,
+) -> Result<Report> {
+    let run = Run {
+        source,
+        seed: None,
+        config,
+        evaluate,
+    };
+    run.execute(transport, observer)
+}
+
 fn run(
     source: &Source,
     config: &Config,
-    evaluator: Option<&Evaluate<'_>>,
+    evaluate: Option<&Evaluate<'_>>,
     transport: &mut impl Transport,
 ) -> Result<Report> {
-    super::run(
-        source,
-        config,
-        evaluator,
-        transport,
-        &mut |_| {},
-        &mut |_| false,
-    )
+    run_with(source, config, evaluate, transport, &mut ())
+}
+
+/// An observer that calls `on_event`.
+struct OnEvent<F>(F);
+
+impl<F: FnMut(Progress)> Observer for OnEvent<F> {
+    fn progress(&mut self, event: Progress) {
+        (self.0)(event);
+    }
+}
+
+/// An observer that asks `decide` whether to retry a challenge.
+struct OnChallenge<F>(F);
+
+impl<F: FnMut(&Challenge) -> bool> Observer for OnChallenge<F> {
+    fn retry_challenge(&mut self, challenge: &Challenge) -> bool {
+        (self.0)(challenge)
+    }
 }
 
 struct Exchange {
@@ -70,33 +98,24 @@ impl MockTransport {
 }
 
 impl Transport for MockTransport {
-    fn post_image(&mut self, url: &Url, image: &[u8], mime: &str) -> Result<Response> {
-        assert!(!image.is_empty());
-        assert!(mime.starts_with("image/"));
-        let next = self
-            .0
-            .pop_front()
-            .unwrap_or_else(|| panic!("unexpected upload: {url}"));
-        assert_eq!(*url, next.requested);
-        Ok(next.response)
-    }
-
-    fn get(&mut self, url: &Url, max: usize, kind: RequestKind) -> Result<Response> {
-        let listing = kind == RequestKind::Listing;
+    fn send(&mut self, request: &Request<'_>) -> Result<Response> {
+        let (url, listing) = match *request {
+            Request::Listing(url) => (url, true),
+            Request::Original { url, max } => {
+                assert_eq!(max, IMAGE_MIB * 1024 * 1024);
+                (url, false)
+            }
+            Request::Upload { url, image, .. } => {
+                assert!(!image.is_empty());
+                (url, true)
+            }
+        };
         let next = self
             .0
             .pop_front()
             .unwrap_or_else(|| panic!("unexpected request: {url}"));
         assert_eq!(*url, next.requested);
         assert_eq!(listing, next.listing);
-        assert_eq!(
-            max,
-            if listing {
-                MAX_PAGE_BYTES
-            } else {
-                IMAGE_MIB * 1024 * 1024
-            }
-        );
         Ok(next.response)
     }
 }
@@ -110,7 +129,7 @@ fn setup() -> (TempDir, Config, Source) {
         offline: true,
         ..Config::default()
     };
-    let source = Source::parse("macro garden", &config.domain, &config.search.query()).unwrap();
+    let source = Source::parse("macro garden", &config.domain, &config.search).unwrap();
     (temp, config, source)
 }
 
@@ -402,13 +421,12 @@ fn challenge_on_second_page_preserves_and_checkpoints_first_page() {
     ]);
 
     let mut events = Vec::new();
-    let error = super::run(
+    let error = run_with(
         &source,
         &config,
         None,
         &mut transport,
-        &mut |event| events.push(event),
-        &mut |_| false,
+        &mut OnEvent(|event| events.push(event)),
     )
     .unwrap_err();
 
@@ -428,9 +446,6 @@ fn challenge_on_second_page_preserves_and_checkpoints_first_page() {
             Progress::FetchingOriginal {
                 attempt: 1,
                 limit: config.limit,
-                saved: 0,
-                review: 0,
-                unavailable: 0
             },
             Progress::OriginalDone {
                 attempt: 1,
@@ -459,28 +474,24 @@ fn imports_saved_browser_results_without_fetching_the_listing() {
     let next = source.page(4).unwrap();
     let original = png(64, 48, [1, 2, 3]);
     let html = listing(&[ORIGINAL], Some(next.as_str())).into_bytes();
-    let mut transport = SavedListing {
-        html: Some(html.clone()),
-        media: MockTransport::new([media(ORIGINAL, &original)]),
-    };
+    let mut transport = SavedListing::new(
+        html.clone(),
+        MockTransport::new([media(ORIGINAL, &original)]),
+    );
     let report = run(&source, &config, None, &mut transport).unwrap();
     transport.media.assert_done();
     assert_eq!((report.pages, report.saved), (1, 1));
     assert_eq!(report.stop, Stop::SavedPage);
     assert_eq!(report.next_page, Some(next.clone()));
 
-    let mut transport = SavedListing {
-        html: Some(html),
-        media: MockTransport::new([]),
-    };
+    let mut transport = SavedListing::new(html, MockTransport::new([]));
     let mut events = Vec::new();
-    let report = super::run(
+    let report = run_with(
         &source,
         &config,
         None,
         &mut transport,
-        &mut |event| events.push(event),
-        &mut |_| false,
+        &mut OnEvent(|event| events.push(event)),
     )
     .unwrap();
     transport.media.assert_done();
@@ -516,19 +527,18 @@ fn prompted_retry_continues_at_the_blocked_page_on_the_same_transport() {
         page(&source, 2, &[], None),
     ]);
     let mut prompts = 0;
-    let report = super::run(
+    let report = run_with(
         &source,
         &config,
         None,
         &mut transport,
-        &mut |_| {},
-        &mut |challenge| {
+        &mut OnChallenge(|challenge: &Challenge| {
             prompts += 1;
             assert_eq!(challenge.url, verification);
             assert!(challenge.can_import_results);
             assert_eq!(indexed_entries(&config).len(), 1);
             true
-        },
+        }),
     )
     .unwrap();
     transport.assert_done();
@@ -546,16 +556,15 @@ fn repeated_challenges_cannot_trigger_unlimited_manual_retries() {
     });
     let mut transport = MockTransport::new(requests);
     let mut prompts = 0;
-    let result = super::run(
+    let result = run_with(
         &source,
         &config,
         None,
         &mut transport,
-        &mut |_| {},
-        &mut |_| {
+        &mut OnChallenge(|_: &Challenge| {
             prompts += 1;
             true
-        },
+        }),
     );
     assert!(result.unwrap_err().is::<Challenge>());
     assert_eq!(prompts, MAX_CHALLENGE_RETRIES);
@@ -582,8 +591,8 @@ fn archives_and_links_similar_results_under_the_seed_without_duplicate_files() {
     let entries = indexed_entries(&config);
     let seed = entries[0]["sha256"].as_str().unwrap();
     let known = entries[1]["sha256"].as_str().unwrap();
-    let original = Archive::seed_original(&config.output, seed).unwrap();
-    let mut similar = Source::similar_for(&original, &config.domain).unwrap();
+    let original = Archive::seed(&config.output, seed).unwrap().original;
+    let similar = Source::similar_for(&original, &config.domain).unwrap();
     assert_eq!(
         similar
             .url
@@ -593,21 +602,19 @@ fn archives_and_links_similar_results_under_the_seed_without_duplicate_files() {
             .1,
         ORIGINAL
     );
-    similar.archive_seed = Some(seed.to_owned());
     let mut second = MockTransport::new([
         page(&similar, 0, &[ORIGINAL, SECOND, MIRROR, THIRD], None),
         media(MIRROR, &images[1]),
         media(THIRD, &images[2]),
     ]);
-    let report = run(&similar, &config, None, &mut second).unwrap();
+    let report = archive_source(&similar, Some(seed), &config, &mut second, &mut ()).unwrap();
     second.assert_done();
     assert_eq!((report.saved, report.duplicates), (1, 2));
     assert_eq!(image_files(&config).len(), 3);
     let file = temp.path().join("similar.html");
     fs::write(&file, listing(&[THIRD, MIRROR], None)).unwrap();
     let report =
-        crate::archive_saved_similar_page(seed, similar.url.as_str(), file, &config, |_| {})
-            .unwrap();
+        archive_saved_page(similar.url.as_str(), file, Some(seed), &config, &mut ()).unwrap();
     assert_eq!((report.saved, report.duplicates), (0, 2));
 
     let path = config.output.join("index.json");
@@ -638,10 +645,10 @@ fn saved_page_limit_does_not_suggest_skipping_unprocessed_originals() {
     config.limit = 1;
     let next = source.page(4).unwrap();
     let original = png(64, 48, [1, 2, 3]);
-    let mut transport = SavedListing {
-        html: Some(listing(&[ORIGINAL, SECOND], Some(next.as_str())).into_bytes()),
-        media: MockTransport::new([media(ORIGINAL, &original)]),
-    };
+    let mut transport = SavedListing::new(
+        listing(&[ORIGINAL, SECOND], Some(next.as_str())).into_bytes(),
+        MockTransport::new([media(ORIGINAL, &original)]),
+    );
     let report = run(&source, &config, None, &mut transport).unwrap();
     transport.media.assert_done();
     assert_eq!(report.stop, Stop::Limit);
@@ -774,17 +781,16 @@ fn interruption_stops_before_the_next_download_and_finalizes_the_gallery() {
     ]);
     let interrupt = config.interrupt.clone();
 
-    let report = super::run(
+    let report = run_with(
         &source,
         &config,
         None,
         &mut transport,
-        &mut |event| {
+        &mut OnEvent(|event| {
             if matches!(event, Progress::OriginalDone { .. }) {
                 interrupt.trigger();
             }
-        },
-        &mut |_| false,
+        }),
     )
     .unwrap();
 
@@ -820,13 +826,11 @@ fn similar_run(
     events: &mut Vec<Progress>,
 ) -> Result<Report> {
     let image = Archive::seed(&config.output, seed).unwrap();
-    super::similar::similar_with_fallback(
-        seed,
+    search_similar(
         &image,
         config,
         transport,
-        &mut |event| events.push(event),
-        &mut |_| false,
+        &mut OnEvent(|event| events.push(event)),
     )
 }
 
@@ -909,18 +913,16 @@ fn a_stop_during_the_viewer_does_not_start_reverse_search() {
     )]);
     let interrupt = config.interrupt.clone();
 
-    let report = super::similar::similar_with_fallback(
-        &seed,
+    let report = search_similar(
         &image,
         &config,
         &mut transport,
-        &mut |event| {
+        &mut OnEvent(|event| {
             assert_ne!(event, Progress::UsingReverseSearch);
             if matches!(event, Progress::FetchingPage { .. }) {
                 interrupt.trigger();
             }
-        },
-        &mut |_| false,
+        }),
     )
     .unwrap();
 
@@ -988,16 +990,14 @@ fn a_captcha_on_upload_can_be_solved_and_the_upload_repeated() {
     let mut transport = MockTransport::new([blocked(), blocked()]);
     let image = Archive::seed(&config.output, &id).unwrap();
     let mut asked = Vec::new();
-    let error = super::similar::similar_with_fallback(
-        &id,
+    let error = search_similar(
         &image,
         &config,
         &mut transport,
-        &mut |_| {},
-        &mut |challenge| {
+        &mut OnChallenge(|challenge: &Challenge| {
             asked.push(challenge.url.clone());
             asked.len() == 1
-        },
+        }),
     )
     .unwrap_err();
     transport.assert_done();

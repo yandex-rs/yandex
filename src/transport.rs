@@ -1,48 +1,68 @@
 //! Bounded fetches, with separate listing and original-media clients.
 
 use std::{
+    borrow::Cow,
     io::Read,
     thread,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use reqwest::{StatusCode, blocking::Client, header::RETRY_AFTER, redirect};
+use reqwest::{
+    StatusCode,
+    blocking::Client,
+    header::{CONTENT_TYPE, RETRY_AFTER},
+    redirect,
+};
 use url::Url;
 
 use crate::{
-    Challenge, Config,
+    Challenge, Config, Observer,
     discovery::{is_challenge, is_http, is_yandex},
+    hex,
+    storage::Format,
 };
 
-pub(super) const MAX_PAGE_BYTES: usize = 16 * 1024 * 1024;
-pub(super) const MAX_CHALLENGE_RETRIES: usize = 3;
+pub(crate) const MAX_PAGE_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_CHALLENGE_RETRIES: usize = 3;
 const MAX_REDIRECTS: usize = 5;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum RequestKind {
-    Listing,
-    Original,
+/// One request, with everything needed to repeat it after a challenge.
+pub(crate) enum Request<'a> {
+    /// A Yandex results page or feed.
+    Listing(&'a Url),
+    /// Media from any public host, of at most `max` bytes.
+    Original { url: &'a Url, max: usize },
+    /// An image for a Yandex page, as a `multipart/form-data` field named
+    /// `upfile`, the way the site's "search by image" form sends it.
+    Upload {
+        url: &'a Url,
+        image: &'a [u8],
+        format: Format,
+    },
 }
 
-impl RequestKind {
-    fn allows(self, url: &Url) -> bool {
-        match self {
-            Self::Listing => is_yandex(url),
-            Self::Original => is_http(url),
-        }
+impl Request<'_> {
+    /// Whether this response is a Yandex verification page. The body of an
+    /// original is media, so only its final URL can tell.
+    fn is_challenged(&self, response: &Response) -> bool {
+        let html = match self {
+            Self::Original { .. } => Cow::Borrowed(""),
+            Self::Listing(_) | Self::Upload { .. } => response.text(),
+        };
+        is_challenge(&response.url, &html)
     }
 }
 
-pub(super) struct Response {
-    pub(super) url: Url,
-    pub(super) status: StatusCode,
-    pub(super) retry_after: Option<String>,
-    pub(super) body: Vec<u8>,
+pub(crate) struct Response {
+    pub(crate) url: Url,
+    pub(crate) status: StatusCode,
+    pub(crate) retry_after: Option<String>,
+    pub(crate) body: Vec<u8>,
 }
 
 impl Response {
-    pub(super) fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
         if self.status == StatusCode::TOO_MANY_REQUESTS {
             let hint = self
                 .retry_after
@@ -54,43 +74,51 @@ impl Response {
         ensure!(self.status.is_success(), "HTTP {}", self.status);
         Ok(())
     }
+
+    pub(crate) fn text(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.body)
+    }
 }
 
-pub(super) trait Transport {
-    fn get(&mut self, url: &Url, max: usize, kind: RequestKind) -> Result<Response>;
+pub(crate) trait Transport {
+    fn send(&mut self, request: &Request<'_>) -> Result<Response>;
 
-    /// Upload an image to a Yandex page as a `multipart/form-data` field named
-    /// `upfile`, the way the site's "search by image" form does.
-    fn post_image(&mut self, url: &Url, image: &[u8], mime: &str) -> Result<Response> {
-        let _ = (url, image, mime);
-        bail!("image uploads need a live connection")
-    }
-
+    /// Listings come from a file saved in a browser, not from Yandex.
     fn is_saved(&self) -> bool {
         false
     }
 }
 
-pub(super) struct SavedListing<T> {
-    pub(super) html: Option<Vec<u8>>,
-    pub(super) media: T,
+/// Serves one browser-saved results page, and fetches originals with `media`.
+pub(crate) struct SavedListing<T> {
+    html: Option<Vec<u8>>,
+    pub(crate) media: T,
+}
+
+impl<T> SavedListing<T> {
+    pub(crate) fn new(html: Vec<u8>, media: T) -> Self {
+        Self {
+            html: Some(html),
+            media,
+        }
+    }
 }
 
 impl<T: Transport> Transport for SavedListing<T> {
-    fn get(&mut self, url: &Url, max: usize, kind: RequestKind) -> Result<Response> {
-        if kind == RequestKind::Original {
-            return self.media.get(url, max, kind);
+    fn send(&mut self, request: &Request<'_>) -> Result<Response> {
+        match request {
+            Request::Original { .. } => self.media.send(request),
+            Request::Listing(url) => Ok(Response {
+                url: (*url).clone(),
+                status: StatusCode::OK,
+                retry_after: None,
+                body: self
+                    .html
+                    .take()
+                    .context("only one saved results page can be imported per run")?,
+            }),
+            Request::Upload { .. } => bail!("image uploads need a live connection"),
         }
-        let body = self
-            .html
-            .take()
-            .context("only one saved results page can be imported per run")?;
-        Ok(Response {
-            url: url.clone(),
-            status: StatusCode::OK,
-            retry_after: None,
-            body,
-        })
     }
 
     fn is_saved(&self) -> bool {
@@ -98,37 +126,32 @@ impl<T: Transport> Transport for SavedListing<T> {
     }
 }
 
-pub(super) fn request(
+/// Send a request, repeating it at a verification challenge for as long as
+/// `observer` asks to, up to [`MAX_CHALLENGE_RETRIES`] times.
+pub(crate) fn fetch(
     transport: &mut impl Transport,
-    url: &Url,
-    max: usize,
-    kind: RequestKind,
+    request: &Request<'_>,
     can_import_results: bool,
-    retry: &mut impl FnMut(&Challenge) -> bool,
+    observer: &mut impl Observer,
 ) -> Result<Response> {
     let mut retries = 0;
     loop {
-        let response = transport.get(url, max, kind)?;
-        let html = if kind == RequestKind::Listing {
-            String::from_utf8_lossy(&response.body)
-        } else {
-            "".into()
-        };
-        if !is_challenge(&response.url, &html) {
+        let response = transport.send(request)?;
+        if !request.is_challenged(&response) {
             return Ok(response);
         }
         let challenge = Challenge {
             url: response.url,
             can_import_results,
         };
-        if retries == MAX_CHALLENGE_RETRIES || !retry(&challenge) {
+        if retries == MAX_CHALLENGE_RETRIES || !observer.retry_challenge(&challenge) {
             return Err(challenge.into());
         }
         retries += 1;
     }
 }
 
-pub(super) struct Http {
+pub(crate) struct Http {
     listings: Client,
     media: Client,
     delay: Duration,
@@ -143,17 +166,17 @@ pub(crate) fn install_crypto_provider() {
 }
 
 impl Http {
-    pub(super) fn new(config: &Config) -> Result<Self> {
+    pub(crate) fn new(config: &Config) -> Result<Self> {
         install_crypto_provider();
-        let build = |kind: RequestKind| {
+        let build = |cookies: bool, allows: fn(&Url) -> bool| {
             Client::builder()
                 .timeout(config.timeout())
                 .user_agent(concat!("yandex-archive/", env!("CARGO_PKG_VERSION")))
-                .cookie_store(kind == RequestKind::Listing)
+                .cookie_store(cookies)
                 .redirect(redirect::Policy::custom(move |attempt| {
                     if attempt.previous().len() >= MAX_REDIRECTS {
                         attempt.error("redirect limit reached")
-                    } else if !kind.allows(attempt.url()) {
+                    } else if !allows(attempt.url()) {
                         attempt.error("redirect outside allowed URLs")
                     } else {
                         attempt.follow()
@@ -162,15 +185,13 @@ impl Http {
                 .build()
         };
         Ok(Self {
-            listings: build(RequestKind::Listing)?,
-            media: build(RequestKind::Original)?,
+            listings: build(true, is_yandex)?,
+            media: build(false, is_http)?,
             delay: Duration::from_millis(config.request_delay_ms),
             last: None,
         })
     }
-}
 
-impl Http {
     /// Keep the configured minimum interval between request starts.
     fn pace(&mut self) {
         if let Some(last) = self.last {
@@ -181,37 +202,40 @@ impl Http {
 }
 
 impl Transport for Http {
-    fn post_image(&mut self, url: &Url, image: &[u8], mime: &str) -> Result<Response> {
-        ensure!(is_yandex(url), "unsupported upload URL");
-        self.pace();
-        let (content_type, body) = multipart_image(image, mime);
-        let response = self
-            .listings
-            .post(url.clone())
-            .header(reqwest::header::CONTENT_TYPE, content_type)
-            .body(body)
-            .send()
-            .map_err(reqwest::Error::without_url)
-            .context("upload failed")?;
-        bounded_response(response, MAX_PAGE_BYTES, true)
-    }
-
-    fn get(&mut self, url: &Url, max: usize, kind: RequestKind) -> Result<Response> {
-        ensure!(kind.allows(url), "unsupported request URL");
-        self.pace();
-        let client = match kind {
-            RequestKind::Listing => &self.listings,
-            RequestKind::Original => &self.media,
+    fn send(&mut self, request: &Request<'_>) -> Result<Response> {
+        let (builder, max, failure) = match *request {
+            Request::Listing(url) => {
+                ensure!(is_yandex(url), "unsupported request URL");
+                (
+                    self.listings.get(url.clone()),
+                    MAX_PAGE_BYTES,
+                    "request failed",
+                )
+            }
+            Request::Original { url, max } => {
+                ensure!(is_http(url), "unsupported request URL");
+                (self.media.get(url.clone()), max, "request failed")
+            }
+            Request::Upload { url, image, format } => {
+                ensure!(is_yandex(url), "unsupported upload URL");
+                let (content_type, body) = multipart_image(image, format);
+                let upload = self.listings.post(url.clone());
+                (
+                    upload.header(CONTENT_TYPE, content_type).body(body),
+                    MAX_PAGE_BYTES,
+                    "upload failed",
+                )
+            }
         };
-        let response = client
-            .get(url.clone())
+        self.pace();
+        let response = builder
             .send()
             .map_err(reqwest::Error::without_url)
-            .context("request failed")?;
+            .context(failure)?;
         // A challenge page or a failed original has no body worth reading.
-        let read_body = match kind {
-            RequestKind::Listing => !is_challenge(response.url(), ""),
-            RequestKind::Original => response.status().is_success(),
+        let read_body = match request {
+            Request::Listing(_) | Request::Upload { .. } => !is_challenge(response.url(), ""),
+            Request::Original { .. } => response.status().is_success(),
         };
         bounded_response(response, max, read_body)
     }
@@ -252,17 +276,16 @@ fn bounded_response(
 
 /// A one-field multipart body. The boundary is derived from the image, so it
 /// cannot occur inside it by accident in practice; a collision is rechecked.
-fn multipart_image(image: &[u8], mime: &str) -> (String, Vec<u8>) {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(image);
-    let mut boundary: String = digest[..12].iter().map(|b| format!("{b:02x}")).collect();
+fn multipart_image(image: &[u8], format: Format) -> (String, Vec<u8>) {
+    let mut boundary = hex::sha256(image);
+    boundary.truncate(24);
     while image
         .windows(boundary.len())
         .any(|w| w == boundary.as_bytes())
     {
         boundary.push('x');
     }
-    let extension = mime.strip_prefix("image/").unwrap_or("jpg");
+    let (extension, mime) = (format.name(), format.mime());
     let mut body = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"upfile\"; filename=\"image.{extension}\"\r\nContent-Type: {mime}\r\n\r\n"
     )
@@ -278,7 +301,7 @@ mod tests {
 
     #[test]
     fn multipart_body_wraps_the_image_in_one_upfile_field() {
-        let (content_type, body) = multipart_image(b"\x89PNG data", "image/png");
+        let (content_type, body) = multipart_image(b"\x89PNG data", Format::Png);
         let boundary = content_type
             .strip_prefix("multipart/form-data; boundary=")
             .unwrap();

@@ -13,6 +13,7 @@ mod http;
 mod jobs;
 mod library;
 mod routes;
+mod uploads;
 
 use std::{
     fs,
@@ -31,7 +32,7 @@ use self::{
     },
     jobs::Jobs,
     library::Library,
-    routes::{gallery_route, library_api},
+    routes::{GalleryRef, gallery_api, gallery_file, library_api},
 };
 use crate::{Config, storage::Archive};
 
@@ -116,16 +117,16 @@ fn handle(state: &State, request: &mut Request) -> Reply {
         .next()
         .unwrap_or("/")
         .to_owned();
-    let authorized = authorized(request, &state.token);
     if path == "/" || path == "/index.html" {
         return match library::page(&state.token) {
             Ok(html) => respond(200, "text/html; charset=utf-8", html),
-            Err(error) => failure(500, &error),
+            Err(cause) => failure(500, &cause),
         };
     }
+    let unauthorized = || error(403, "missing or invalid token");
     if let Some(endpoint) = path.strip_prefix("/api/") {
-        if !authorized {
-            return error(403, "missing or invalid token");
+        if !authorized(request, &state.token) {
+            return unauthorized();
         }
         return library_api(state, endpoint, request);
     }
@@ -142,12 +143,13 @@ fn handle(state: &State, request: &mut Request) -> Reply {
     let Some(dir) = state.library.resolve(&name) else {
         return text(404, "no such gallery");
     };
-    gallery_route(
-        state,
-        &name,
-        &dir,
-        &format!("/{inner}"),
-        authorized,
-        request,
-    )
+    let gallery = GalleryRef {
+        name: &name,
+        dir: &dir,
+    };
+    match inner.strip_prefix("api/") {
+        Some(_) if !authorized(request, &state.token) => unauthorized(),
+        Some(endpoint) => gallery_api(state, gallery, endpoint, request),
+        None => gallery_file(state, gallery, inner, request),
+    }
 }

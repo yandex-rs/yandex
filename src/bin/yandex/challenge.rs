@@ -2,32 +2,71 @@
 
 use std::{
     io::{self, BufRead, Write},
-    path::PathBuf,
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
 };
 
 use anyhow::Result;
-use yandex::{Challenge, Config, Progress};
+use yandex::{Challenge, Config, Observer, Progress, Report};
 
-use crate::Operation;
+use crate::{
+    operation::{Operation, SavedPage},
+    terminal::ProgressView,
+};
 
 /// Set while the CLI waits for a verification choice, so Ctrl+C exits at once.
 pub(crate) static PROMPTING: AtomicBool = AtomicBool::new(false);
 
-pub(crate) enum PromptDecision {
+enum PromptDecision {
     Retry,
-    Import { url: String, html: PathBuf },
+    Import(SavedPage),
     Stop,
 }
 
-pub(crate) fn archive_interactive(
-    operation: Operation<'_>,
-    config: &Config,
-    mut progress: impl FnMut(Progress),
-) -> Result<yandex::Report> {
-    let mut pending = None;
-    let result = operation.online(config, &mut progress, |challenge| {
+/// Shows progress on stderr and, if `prompt` is set, asks what to do at a challenge.
+pub(crate) struct Console {
+    view: Option<ProgressView>,
+    prompt: bool,
+    /// The saved page to import instead of the blocked listing.
+    pending: Option<SavedPage>,
+}
+
+impl Console {
+    pub(crate) fn new(view: Option<ProgressView>, prompt: bool) -> Self {
+        Self {
+            view,
+            prompt,
+            pending: None,
+        }
+    }
+
+    /// Archive online. If the user chose to import a saved page at a
+    /// challenge, continue with that page in the same archive.
+    pub(crate) fn archive(mut self, operation: Operation<'_>, config: &Config) -> Result<Report> {
+        let result = operation.online(config, &mut self);
+        match (result, self.pending.take()) {
+            // A bare challenge means the HTTP run finalized successfully and released
+            // the archive lock. Do not hide an archive finalization error by importing.
+            (Err(error), Some(page)) if error.is::<Challenge>() && error.chain().count() == 1 => {
+                eprintln!("yandex: switching to saved results in the same archive");
+                operation.import(&page, config, &mut self)
+            }
+            (result, _) => result,
+        }
+    }
+}
+
+impl Observer for Console {
+    fn progress(&mut self, event: Progress) {
+        if let Some(view) = &mut self.view {
+            view.event(event);
+        }
+    }
+
+    fn retry_challenge(&mut self, challenge: &Challenge) -> bool {
+        if !self.prompt {
+            return false;
+        }
         PROMPTING.store(true, Ordering::SeqCst);
         let choice = prompt_challenge(
             challenge,
@@ -38,8 +77,8 @@ pub(crate) fn archive_interactive(
         PROMPTING.store(false, Ordering::SeqCst);
         match choice {
             Ok(PromptDecision::Retry) => true,
-            Ok(PromptDecision::Import { url, html }) => {
-                pending = Some((url, html));
+            Ok(PromptDecision::Import(page)) => {
+                self.pending = Some(page);
                 false
             }
             Ok(PromptDecision::Stop) => false,
@@ -48,17 +87,6 @@ pub(crate) fn archive_interactive(
                 false
             }
         }
-    });
-    match (result, pending) {
-        // A bare challenge means the HTTP run finalized successfully and released
-        // the archive lock. Do not hide an archive finalization error by importing.
-        (Err(error), Some((url, html)))
-            if error.is::<Challenge>() && error.chain().count() == 1 =>
-        {
-            eprintln!("yandex: switching to saved results in the same archive");
-            operation.import(&url, html, config, progress)
-        }
-        (result, _) => result,
     }
 }
 
@@ -103,10 +131,10 @@ fn prompt_challenge(
                     return Ok(PromptDecision::Stop);
                 };
                 if !url.is_empty() && !html.is_empty() {
-                    return Ok(PromptDecision::Import {
+                    return Ok(PromptDecision::Import(SavedPage {
                         url,
                         html: html.into(),
-                    });
+                    }));
                 }
                 writeln!(output, "Both the results URL and HTML path are required.")?;
             }
@@ -156,6 +184,8 @@ fn ask(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn challenge(can_import_results: bool) -> Challenge {
@@ -218,7 +248,7 @@ mod tests {
             b"i\nhttps://yandex.kz/images/search?text=fixture&p=2\nfolder/My Results.html\n";
         let choice =
             prompt_challenge(&challenge(true), &mut &input[..], &mut Vec::new(), no_open).unwrap();
-        let PromptDecision::Import { url, html } = choice else {
+        let PromptDecision::Import(SavedPage { url, html }) = choice else {
             panic!("expected import")
         };
         assert!(url.ends_with("&p=2"));

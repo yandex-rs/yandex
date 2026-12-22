@@ -8,16 +8,18 @@ use std::{
 };
 
 use anyhow::Result;
+use serde::Serialize;
 use url::Url;
 
-use serde::Serialize;
-
-use crate::gallery::{HTML_NAME, Item, Page, gallery_title, render, similar_command};
-
 use super::{
+    Disposition, UPLOAD_SCHEME,
     durable::{atomic_write, sync_directory},
     index::Index,
     local_path,
+};
+use crate::{
+    discovery::is_http,
+    gallery::{HTML_NAME, Item, Page, gallery_title, render, similar_command},
 };
 
 /// Publish `index.html`. `live` marks a checkpoint written while a run is in progress.
@@ -52,16 +54,15 @@ fn build_page<'a>(dir: &Path, index: &'a Index, live: bool) -> Result<Page<'a>> 
             let path = local_path(dir, entry);
             // Public originals are searched by URL; uploads by their local file.
             let searchable = path.is_some()
-                && Url::parse(&entry.url).is_ok_and(|url| {
-                    crate::discovery::is_http(&url) || url.scheme() == super::import::UPLOAD_SCHEME
-                });
+                && Url::parse(&entry.url)
+                    .is_ok_and(|url| is_http(&url) || url.scheme() == UPLOAD_SCHEME);
             Item {
                 id: &entry.sha256,
                 path,
                 width: entry.width,
                 height: entry.height,
                 status: entry.status.as_str(),
-                format: entry.mime.strip_prefix("image/").unwrap_or(&entry.mime),
+                format: entry.mime.name(),
                 kind: entry.image_type.as_str(),
                 bytes: entry.bytes,
                 source: &entry.source,
@@ -128,28 +129,27 @@ pub(super) fn summary(dir: &Path, index: &Index) -> Summary {
     let local: Vec<_> = index
         .entries
         .iter()
-        .filter_map(|entry| local_path(dir, entry).map(|path| (entry, path)))
+        .filter_map(|entry| Some((entry.status, local_path(dir, entry)?)))
         .collect();
     let cover = local
         .iter()
         .rev()
-        .find(|(entry, _)| entry.status == super::Disposition::Keep)
+        .find(|(status, _)| *status == Disposition::Keep)
         .or_else(|| local.last())
         .map(|(_, path)| (*path).to_owned());
+    let count = |status| {
+        index
+            .entries
+            .iter()
+            .filter(|entry| entry.status == status)
+            .count()
+    };
     Summary {
         title: gallery_title(&index.source),
         source: index.source.clone(),
         images: local.len(),
-        review: index
-            .entries
-            .iter()
-            .filter(|entry| entry.status == super::Disposition::Review)
-            .count(),
-        discarded: index
-            .entries
-            .iter()
-            .filter(|entry| entry.status == super::Disposition::Discard)
-            .count(),
+        review: count(Disposition::Review),
+        discarded: count(Disposition::Discard),
         similar: index
             .similar
             .values()

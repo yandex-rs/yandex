@@ -11,8 +11,8 @@ use super::{
     gallery::write_html,
     index::{read_index, write_index},
     local_path,
-    media::extension,
 };
+use crate::gallery::HTML_NAME;
 
 impl Archive {
     /// Move one archived image between `images/` and `review/`, or delete its
@@ -45,9 +45,14 @@ impl Archive {
         }
         let new_path = match target.directory() {
             Some(group) => {
-                let ext = extension(&entry.mime).context("unsupported archived MIME type")?;
                 let bytes = fs::read(dir.join(&old_path))?;
-                Some(store_original(&dir, group, &entry.sha256, ext, &bytes)?)
+                Some(store_original(
+                    &dir,
+                    group,
+                    &entry.sha256,
+                    entry.mime,
+                    &bytes,
+                )?)
             }
             None => None,
         };
@@ -65,7 +70,7 @@ impl Archive {
         if let Some(parent) = dir.join(&old_path).parent() {
             sync_directory(parent)?;
         }
-        if dir.join(crate::gallery::HTML_NAME).exists() {
+        if dir.join(HTML_NAME).exists() {
             write_html(&dir, &index, false)?;
         }
         Ok(Managed {

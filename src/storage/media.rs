@@ -1,12 +1,15 @@
+//! Decode and verify originals, and apply the local file rules.
+
 use std::io::Cursor;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use image::{
-    AnimationDecoder, DynamicImage, Frames, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb,
-    RgbImage,
-    codecs::{gif::GifDecoder, jpeg::JpegEncoder, png::PngDecoder, webp::WebPDecoder},
+    AnimationDecoder, Frames, ImageDecoder, ImageFormat, ImageReader, Limits,
+    codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder},
 };
 use serde::{Deserialize, Serialize};
+
+use super::Format;
 
 const MAX_FILE_BYTES: usize = 128 * 1024 * 1024;
 // Large enough for 108-megapixel phone photos and wide panoramas. Only one
@@ -14,12 +17,6 @@ const MAX_FILE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_SIDE: u32 = 32_768;
 const MAX_PIXELS: u64 = 128 * 1024 * 1024;
 const MAX_ALLOC: u64 = 1024 * 1024 * 1024;
-/// The longest side of the copy uploaded for a reverse image search. Yandex
-/// compares pictures at a much smaller size, so more pixels only slow uploads.
-const SEARCH_SIDE: u32 = 1600;
-/// Pictures within [`SEARCH_SIDE`] are still re-encoded above this size.
-const SEARCH_BYTES: usize = 4 * 1024 * 1024;
-const SEARCH_QUALITY: u8 = 90;
 const MAX_FRAMES: u64 = 256;
 const MAX_ANIMATION_PIXELS: u64 = 64 * 1024 * 1024;
 
@@ -43,6 +40,43 @@ pub struct FileRules {
     pub allowed_types: Vec<String>,
 }
 
+impl FileRules {
+    /// Why a decoded image does not conform; empty when it does.
+    fn mismatches(&self, image: &Inspection) -> Vec<String> {
+        let mut reasons = Vec::new();
+        for (name, actual, min, max) in [
+            ("width", image.width, self.min_width, self.max_width),
+            ("height", image.height, self.min_height, self.max_height),
+        ] {
+            if let Some(min) = min.filter(|min| actual < *min) {
+                reasons.push(format!("{name} {actual} is below minimum {min}"));
+            }
+            if let Some(max) = max.filter(|max| actual > *max) {
+                reasons.push(format!("{name} {actual} exceeds maximum {max}"));
+            }
+        }
+        let format = image.format;
+        if !self.allowed_formats.is_empty()
+            && !self
+                .allowed_formats
+                .iter()
+                .any(|name| format.is_named(name))
+        {
+            reasons.push(format!("format {} is not allowed", format.mime()));
+        }
+        let kind = image.image_type.as_str();
+        if !self.allowed_types.is_empty()
+            && !self
+                .allowed_types
+                .iter()
+                .any(|allowed| allowed.trim().eq_ignore_ascii_case(kind))
+        {
+            reasons.push(format!("image type {kind} is not allowed"));
+        }
+        reasons
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImageType {
@@ -59,27 +93,16 @@ impl ImageType {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 pub struct Inspection {
-    pub mime: &'static str,
+    pub format: Format,
     pub width: u32,
     pub height: u32,
     pub image_type: ImageType,
     pub reasons: Vec<String>,
 }
 
-pub(super) fn extension(mime: &str) -> Option<&'static str> {
-    match mime {
-        "image/png" => Some("png"),
-        "image/jpeg" => Some("jpg"),
-        "image/gif" => Some("gif"),
-        "image/webp" => Some("webp"),
-        "image/bmp" => Some("bmp"),
-        _ => None,
-    }
-}
-
-fn limits() -> Limits {
+pub(super) fn limits() -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
@@ -87,7 +110,7 @@ fn limits() -> Limits {
     limits
 }
 
-fn checked_dimensions(decoder: &impl ImageDecoder) -> Result<(u32, u32)> {
+pub(super) fn checked_dimensions(decoder: &impl ImageDecoder) -> Result<(u32, u32)> {
     let (width, height) = decoder.dimensions();
     ensure!(
         (1..=MAX_SIDE).contains(&width)
@@ -169,160 +192,91 @@ pub fn inspect(bytes: &[u8], rules: &FileRules) -> Result<Inspection> {
         bytes.len() <= MAX_FILE_BYTES,
         "image file exceeds byte limit"
     );
-    let format = image::guess_format(bytes).context("unrecognized image format")?;
-    let mime = match format {
-        ImageFormat::Png => "image/png",
-        ImageFormat::Jpeg => "image/jpeg",
-        ImageFormat::Gif => "image/gif",
-        ImageFormat::WebP => "image/webp",
-        ImageFormat::Bmp => "image/bmp",
-        _ => bail!("unsupported image format {format:?}"),
-    };
-    let data = Cursor::new(bytes);
+    let recognized = image::guess_format(bytes).context("unrecognized image format")?;
+    let format = Format::from_image(recognized)
+        .with_context(|| format!("unsupported image format {recognized:?}"))?;
     let ((width, height), image_type) = match format {
-        ImageFormat::Png => {
-            let expected = png_frames(&bytes[8..])?;
-            let decoder = PngDecoder::with_limits(data, limits())?;
-            let dims = checked_dimensions(&decoder)?;
-            let image_type = if let Some(expected) = expected {
-                ensure!(decoder.is_apng()?, "invalid PNG animation control");
-                ensure!(
-                    expected * u64::from(dims.0) * u64::from(dims.1) <= MAX_ANIMATION_PIXELS,
-                    "animation exceeds canvas budget"
-                );
-                ensure!(
-                    count_frames(decoder.apng()?.into_frames(), dims)? == expected,
-                    "PNG animation frame count mismatch"
-                );
-                ImageType::Animated
-            } else {
-                decode_still(decoder)?;
-                ImageType::Still
-            };
-            (dims, image_type)
+        Format::Png => decode_png(bytes),
+        Format::Gif => decode_gif(bytes),
+        Format::WebP => decode_webp(bytes),
+        Format::Jpeg => {
+            ensure!(
+                bytes.ends_with(b"\xff\xd9"),
+                "JPEG missing end-of-image marker"
+            );
+            decode_single(bytes, recognized)
         }
-        ImageFormat::Gif => {
-            ensure!(bytes.ends_with(b";"), "GIF missing trailer");
-            let mut decoder = GifDecoder::new(data)?;
-            decoder.set_limits(limits())?;
-            let dims = checked_dimensions(&decoder)?;
-            let count = count_frames(decoder.into_frames(), dims)?;
-            (
-                dims,
-                if count > 1 {
-                    ImageType::Animated
-                } else {
-                    ImageType::Still
-                },
-            )
-        }
-        ImageFormat::WebP => {
-            let length = bytes.get(4..8).context("truncated WebP header")?;
-            let length = u64::from(u32::from_le_bytes(length.try_into()?));
-            ensure!(length + 8 == bytes.len() as u64, "invalid WebP RIFF length");
-            let mut decoder = WebPDecoder::new(data)?;
-            decoder.set_limits(limits())?;
-            let dims = checked_dimensions(&decoder)?;
-            let image_type = if decoder.has_animation() {
-                count_frames(decoder.into_frames(), dims)?;
-                ImageType::Animated
-            } else {
-                decode_still(decoder)?;
-                ImageType::Still
-            };
-            (dims, image_type)
-        }
-        ImageFormat::Jpeg | ImageFormat::Bmp => {
-            if format == ImageFormat::Jpeg {
-                ensure!(
-                    bytes.ends_with(b"\xff\xd9"),
-                    "JPEG missing end-of-image marker"
-                );
-            }
-            let mut reader = ImageReader::with_format(data, format);
-            reader.limits(limits());
-            let decoder = reader.into_decoder()?;
-            let dims = checked_dimensions(&decoder)?;
-            decode_still(decoder)?;
-            (dims, ImageType::Still)
-        }
-        _ => unreachable!("unsupported formats were rejected above"),
-    };
-
-    let mut reasons = Vec::new();
-    for (name, actual, min, max) in [
-        ("width", width, rules.min_width, rules.max_width),
-        ("height", height, rules.min_height, rules.max_height),
-    ] {
-        if let Some(min) = min.filter(|min| actual < *min) {
-            reasons.push(format!("{name} {actual} is below minimum {min}"));
-        }
-        if let Some(max) = max.filter(|max| actual > *max) {
-            reasons.push(format!("{name} {actual} exceeds maximum {max}"));
-        }
-    }
-    if !rules.allowed_formats.is_empty()
-        && !rules.allowed_formats.iter().any(|allowed| {
-            let allowed = allowed.trim();
-            allowed.eq_ignore_ascii_case(mime)
-                || allowed.eq_ignore_ascii_case(extension(mime).unwrap())
-                || (format == ImageFormat::Jpeg && allowed.eq_ignore_ascii_case("jpeg"))
-        })
-    {
-        reasons.push(format!("format {mime} is not allowed"));
-    }
-    if !rules.allowed_types.is_empty()
-        && !rules
-            .allowed_types
-            .iter()
-            .any(|allowed| allowed.trim().eq_ignore_ascii_case(image_type.as_str()))
-    {
-        reasons.push(format!("image type {} is not allowed", image_type.as_str()));
-    }
-    Ok(Inspection {
-        mime,
+        Format::Bmp => decode_single(bytes, recognized),
+    }?;
+    let mut inspection = Inspection {
+        format,
         width,
         height,
         image_type,
-        reasons,
-    })
+        reasons: Vec::new(),
+    };
+    inspection.reasons = rules.mismatches(&inspection);
+    Ok(inspection)
 }
 
-/// A copy of a picture suited to Yandex's reverse image search, or `None` when
-/// the original can be uploaded as it is. Large, heavy, or BMP pictures become
-/// a JPEG whose longest side is at most [`SEARCH_SIDE`], with the EXIF
-/// orientation applied and transparency flattened onto white. Animations
-/// keep only their first frame. The archived original is never changed.
-pub(crate) fn search_copy(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
-    let format = image::guess_format(bytes).context("unrecognized image format")?;
+type Decoded = ((u32, u32), ImageType);
+
+fn decode_png(bytes: &[u8]) -> Result<Decoded> {
+    let expected = png_frames(&bytes[8..])?;
+    let decoder = PngDecoder::with_limits(Cursor::new(bytes), limits())?;
+    let dims = checked_dimensions(&decoder)?;
+    let Some(expected) = expected else {
+        decode_still(decoder)?;
+        return Ok((dims, ImageType::Still));
+    };
+    ensure!(decoder.is_apng()?, "invalid PNG animation control");
+    ensure!(
+        expected * u64::from(dims.0) * u64::from(dims.1) <= MAX_ANIMATION_PIXELS,
+        "animation exceeds canvas budget"
+    );
+    ensure!(
+        count_frames(decoder.apng()?.into_frames(), dims)? == expected,
+        "PNG animation frame count mismatch"
+    );
+    Ok((dims, ImageType::Animated))
+}
+
+fn decode_gif(bytes: &[u8]) -> Result<Decoded> {
+    ensure!(bytes.ends_with(b";"), "GIF missing trailer");
+    let mut decoder = GifDecoder::new(Cursor::new(bytes))?;
+    decoder.set_limits(limits())?;
+    let dims = checked_dimensions(&decoder)?;
+    let image_type = if count_frames(decoder.into_frames(), dims)? > 1 {
+        ImageType::Animated
+    } else {
+        ImageType::Still
+    };
+    Ok((dims, image_type))
+}
+
+fn decode_webp(bytes: &[u8]) -> Result<Decoded> {
+    let length = bytes.get(4..8).context("truncated WebP header")?;
+    let length = u64::from(u32::from_le_bytes(length.try_into()?));
+    ensure!(length + 8 == bytes.len() as u64, "invalid WebP RIFF length");
+    let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
+    decoder.set_limits(limits())?;
+    let dims = checked_dimensions(&decoder)?;
+    if decoder.has_animation() {
+        count_frames(decoder.into_frames(), dims)?;
+        return Ok((dims, ImageType::Animated));
+    }
+    decode_still(decoder)?;
+    Ok((dims, ImageType::Still))
+}
+
+/// A format that always holds exactly one picture.
+fn decode_single(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits());
-    let mut decoder = reader.into_decoder()?;
-    let (width, height) = checked_dimensions(&decoder)?;
-    if width.max(height) <= SEARCH_SIDE && bytes.len() <= SEARCH_BYTES && format != ImageFormat::Bmp
-    {
-        return Ok(None);
-    }
-    let orientation = decoder.orientation()?;
-    let mut picture = DynamicImage::from_decoder(decoder)?;
-    picture.apply_orientation(orientation);
-    if picture.width().max(picture.height()) > SEARCH_SIDE {
-        picture = picture.thumbnail(SEARCH_SIDE, SEARCH_SIDE);
-    }
-    let flat = if picture.color().has_alpha() {
-        let rgba = picture.to_rgba8();
-        RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
-            let [r, g, b, a] = rgba.get_pixel(x, y).0;
-            let over =
-                |c: u8| ((u16::from(c) * u16::from(a) + 255 * (255 - u16::from(a))) / 255) as u8;
-            Rgb([over(r), over(g), over(b)])
-        })
-    } else {
-        picture.to_rgb8()
-    };
-    let mut out = Vec::new();
-    JpegEncoder::new_with_quality(&mut out, SEARCH_QUALITY).encode_image(&flat)?;
-    Ok(Some(out))
+    let decoder = reader.into_decoder()?;
+    let dims = checked_dimensions(&decoder)?;
+    decode_still(decoder)?;
+    Ok((dims, ImageType::Still))
 }
 
 #[cfg(test)]
@@ -331,7 +285,7 @@ pub(super) mod tests {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use image::{DynamicImage, Frame, RgbaImage, codecs::gif::GifEncoder};
 
-    pub(in crate::storage) fn raster_fixture(format: ImageFormat, width: u32) -> Vec<u8> {
+    pub(crate) fn raster_fixture(format: ImageFormat, width: u32) -> Vec<u8> {
         let mut out = Cursor::new(Vec::new());
         DynamicImage::new_rgb8(width, 2)
             .write_to(&mut out, format)
@@ -339,7 +293,7 @@ pub(super) mod tests {
         out.into_inner()
     }
 
-    fn gif(frames: u64) -> Vec<u8> {
+    pub(crate) fn gif(frames: u64) -> Vec<u8> {
         let mut bytes = Vec::new();
         GifEncoder::new(&mut bytes)
             .encode_frames((0..frames).map(|_| Frame::new(RgbaImage::new(1, 1))))
@@ -349,16 +303,16 @@ pub(super) mod tests {
 
     #[test]
     fn detects_raster_format_and_dimensions_from_bytes() {
-        for (format, mime) in [
-            (ImageFormat::Png, "image/png"),
-            (ImageFormat::Jpeg, "image/jpeg"),
-            (ImageFormat::Gif, "image/gif"),
-            (ImageFormat::WebP, "image/webp"),
-            (ImageFormat::Bmp, "image/bmp"),
+        for (format, expected) in [
+            (ImageFormat::Png, Format::Png),
+            (ImageFormat::Jpeg, Format::Jpeg),
+            (ImageFormat::Gif, Format::Gif),
+            (ImageFormat::WebP, Format::WebP),
+            (ImageFormat::Bmp, Format::Bmp),
         ] {
             let bytes = raster_fixture(format, 3);
             let info = inspect(&bytes, &FileRules::default()).unwrap();
-            assert_eq!((info.mime, info.width, info.height), (mime, 3, 2));
+            assert_eq!((info.format, info.width, info.height), (expected, 3, 2));
             assert_eq!(info.image_type, ImageType::Still);
             assert!(info.reasons.is_empty());
         }
@@ -386,9 +340,9 @@ pub(super) mod tests {
     #[test]
     fn recognizes_apng_and_animated_webp() {
         // Two 2×1 lossless frames, one red and one green, in each container.
-        for (mime, fixture) in [
+        for (format, fixture) in [
             (
-                "image/png",
+                Format::Png,
                 concat!(
                     "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAACGFjVEwAAAACAAAAAPONk3AAAAAa",
                     "ZmNUTAAAAAAAAAACAAAAAQAAAAAAAAAAAAEACgAA+Sm2eQAAAA5JREFUeJxj+M/A8B+EARH3A/3j",
@@ -397,7 +351,7 @@ pub(super) mod tests {
                 ),
             ),
             (
-                "image/webp",
+                Format::WebP,
                 concat!(
                     "UklGRoQAAABXRUJQVlA4WAoAAAACAAAAAQAAAAAAQU5JTQYAAAD/////AABBTk1GKAAAAAAAAAAA",
                     "AAEAAAAAAGQAAAJWUDhMDwAAAC8BAAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAEAAAAAAGQA",
@@ -407,7 +361,7 @@ pub(super) mod tests {
         ] {
             let bytes = STANDARD.decode(fixture).unwrap();
             let info = inspect(&bytes, &FileRules::default()).unwrap();
-            assert_eq!((info.mime, info.width, info.height), (mime, 2, 1));
+            assert_eq!((info.format, info.width, info.height), (format, 2, 1));
             assert_eq!(info.image_type, ImageType::Animated);
         }
     }
@@ -452,36 +406,5 @@ pub(super) mod tests {
             }
         }
         checked_dimensions(&Sized(decoder, width, height))
-    }
-
-    #[test]
-    fn small_pictures_are_uploaded_as_they_are() {
-        for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP] {
-            assert!(search_copy(&raster_fixture(format, 3)).unwrap().is_none());
-        }
-        assert!(search_copy(&gif(2)).unwrap().is_none());
-    }
-
-    #[test]
-    fn large_pictures_get_a_smaller_jpeg_copy_for_search() {
-        let mut out = Cursor::new(Vec::new());
-        DynamicImage::new_rgba8(4000, 600)
-            .write_to(&mut out, ImageFormat::Png)
-            .unwrap();
-        let copy = search_copy(out.get_ref()).unwrap().unwrap();
-        let info = inspect(&copy, &FileRules::default()).unwrap();
-        assert_eq!(
-            (info.mime, info.width, info.height),
-            ("image/jpeg", 1600, 240)
-        );
-        // Transparency is flattened onto white, not black.
-        let pixel = image::load_from_memory(&copy).unwrap().to_rgb8()[(10, 10)];
-        assert!(pixel.0.iter().all(|&c| c > 240), "{pixel:?}");
-        // BMP is uncompressed, so even a small one is re-encoded.
-        let bmp = search_copy(&raster_fixture(ImageFormat::Bmp, 3))
-            .unwrap()
-            .unwrap();
-        assert_eq!(image::guess_format(&bmp).unwrap(), ImageFormat::Jpeg);
-        assert!(search_copy(b"not an image").is_err());
     }
 }
