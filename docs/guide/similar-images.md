@@ -4,7 +4,13 @@ Any archived image can be used as a *seed*: `yandex` asks Yandex for similar
 images, archives them into the same folder, and links them to the seed. Similar
 images can be seeds too, so you can explore as deep as you like.
 
-![The viewer with similar images](/similar.png)
+![Animation: choosing an image opens a row of similar images, and choosing one of those opens another row](/diagrams/similar.svg)
+
+| Start from | In the browser | On the command line |
+| --- | --- | --- |
+| An archived image | [**Find similar images**](#from-the-gallery) | [`--similar-to IMAGE_ID`](#from-the-command-line) |
+| A picture on your computer | [Upload, drop, or paste it](#search-by-image) | [`--similar-to-file FILE`](#search-by-image) |
+| A picture on the web | [Enter its address](#search-by-image) | Download it first |
 
 ## From the gallery
 
@@ -12,6 +18,8 @@ With the [local server](./server) running, open a gallery and an image, and choo
 **Find similar images**. Pick how many result pages to read and how many new
 images to save at most, then start the search. Results appear in the gallery
 while the search runs; **Show** opens them.
+
+![The viewer with similar images](/similar.png)
 
 Without the server, use **Copy similar-images command** in the viewer. It
 always uses the image on screen, including one you reached through another
@@ -38,8 +46,8 @@ Start from a picture on your computer instead of an archived image.
 
 The picture is stored in the archive like any other image (as `upload:<id>` in
 the index), and the CLI prints its image ID before searching. It is uploaded
-to Yandex the way the site’s “search by image” form does. JPEG, PNG, GIF, WebP, and BMP files up to `max_image_mib` are accepted,
-including large photos such as 4000×6000 or 108-megapixel camera files. A
+to Yandex the way the site’s “search by image” form does. JPEG, PNG, GIF, WebP, and BMP files up to `max_image_mib` are
+accepted, including large photos such as 4000×6000 or 108-megapixel camera files. A
 picture larger than 1600 pixels per side or 4 MiB (and any BMP) is sent to
 Yandex as a smaller JPEG copy with its orientation applied, which uploads faster
 and searches just as well; the archive keeps the original untouched.
@@ -57,6 +65,19 @@ that are already in the archive are linked without another download. Add
 `--config` to reuse your file rules.
 
 ## Where the results come from
+
+```text
+ public URL? ── no (uploaded) ──► 2. reverse search by file
+     │ yes
+     ▼
+ has search text? ───── no ─────► 2. reverse search by URL
+     │ yes                                  ▲
+     ▼                                      │
+ 1. image viewer ─── nothing related ───────┘
+     │ related images
+     ▼
+ archived and linked to the image
+```
 
 1. **The image viewer.** If the image came from a text search, `yandex` opens it
    the way Yandex does when you click a result on that search page

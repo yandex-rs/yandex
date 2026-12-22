@@ -5,12 +5,30 @@ Adding `[evaluation]` to an explicitly loaded settings file opts in to sending
 each new image that passes local file rules to the selected provider. You can
 override it with `--no-evaluation`.
 
-**Remote evaluation sends the original image bytes and your evaluation goal,
-state, instructions, and criteria to a third party.** Depending on the provider,
+::: warning Your images leave your machine
+Remote evaluation sends the original image bytes and your evaluation goal,
+state, instructions, and criteria to a third party. Depending on the provider,
 an upstream model operator may also receive them, and requests can cost money.
 Only enable this for material you are allowed to share. Do not put secrets in
 the evaluation context. Model errors are possible even for valid images; a
 positive watermark or category result is not a legal or safety judgment.
+:::
+
+```text
+ new original
+     │
+     ▼
+ [files] rules ───── fail ──► nonconforming ──────► review | discard
+     │ pass
+     ▼
+ ask the provider ── error ─► evaluation_failed ──► review | discard
+     │ valid answer
+     ▼
+ accepted? ────────── no ───► evaluation_rejected ► review | discard
+     │ yes
+     ▼
+ images/
+```
 
 ## Providers and credentials
 
@@ -69,6 +87,12 @@ An explicit `[evaluation.question]` replaces the preset. Configure one question
 with one of the following types. The model returns an object with one typed
 `answer`; validity and acceptance are checked locally. The type and criteria
 define what a valid answer is, and the acceptance rule determines retention.
+
+| Type | The model answers | Kept when |
+| --- | --- | --- |
+| [`binary`](#binary) | `true` or `false` | The answer equals `accept` |
+| [`choice`](#choice) | One of your option keys | The key is listed in `accept` |
+| [`score`](#score) | A level, numbered from 1 | The level is at least `min_score` |
 
 ### Binary
 

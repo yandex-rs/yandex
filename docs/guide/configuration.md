@@ -1,8 +1,16 @@
 # Configuration
 
-Settings come from three places, in this order of precedence:
+Settings come from three places. A higher layer overrides the ones below it:
 
-**command-line flags > an explicit `--config` file > built-in defaults**
+```text
+┌───────────────────────────────┐
+│ command-line flags            │  highest priority
+├───────────────────────────────┤
+│ the file you pass to --config │
+├───────────────────────────────┤
+│ built-in defaults             │  lowest priority
+└───────────────────────────────┘
+```
 
 No TOML or `.env` file is loaded automatically.
 
@@ -31,6 +39,22 @@ for one run.
 | `offline` / `--offline` | Build the offline gallery. |
 | `[evaluation]` | Optional [model evaluation](./evaluation). |
 | Limits | See [Runs, limits, and resuming](./runs#limits). |
+
+## Hints or rules?
+
+`[search]` and `[files]` look alike but act at different moments:
+
+```text
+ you
+  │   [search] hints
+  ▼
+ Yandex search ──► results ──► downloaded original
+                                      │   [files] rules
+                         ┌────────────┴────────────┐
+                         ▼ fits                    ▼ does not fit
+                      images/               nonconforming:
+                                            review | discard
+```
 
 Search filters are hints, not guarantees about the files you get. Local file
 types are `still` and `animated`, not content categories like `photo`.

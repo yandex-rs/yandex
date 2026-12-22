@@ -10,6 +10,13 @@ docker run --rm -p 127.0.0.1:8787:8787 \
   ghcr.io/yandex-rs/yandex
 ```
 
+```text
+ your browser                 container              your disk
+┌────────────────┐  :8787  ┌────────────────┐ /data ┌──────────────┐
+│ localhost:8787 │ ──────► │ yandex --serve │ ────► │ ./galleries/ │
+└────────────────┘         └────────────────┘       └──────────────┘
+```
+
 Open <http://localhost:8787/>. Galleries are stored in `./galleries` on your
 machine, one folder each, and can also be opened from disk.
 
@@ -20,9 +27,9 @@ who can reach it can create, change, and delete galleries.
 
 ## Details
 
-| | |
+| Setting | Value |
 | --- | --- |
-| Image | `ghcr.io/yandex-rs/yandex` — tags `latest`, versions such as `0.1.0`, and commit SHAs |
+| Image | `ghcr.io/yandex-rs/yandex` — tags `latest`, versions such as `0.2.0`, and commit SHAs |
 | Data | `/data`, owned by user `10001` |
 | Port | `8787` |
 | Default command | `--serve --bind 0.0.0.0 --output /data` |

@@ -13,12 +13,12 @@ With `--offline`, the gallery is rewritten after every saved image. Open
 
 ## Stop early
 
-Press **Ctrl+C**. The CLI finishes the current download, saves the index and
-gallery, prints the summary with `stop: "interrupted"`, and exits with
-status 130.
+| Press | What happens |
+| --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Finishes the current download, saves the index and gallery, prints the summary with `stop: "interrupted"`, and exits with status 130. |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> again | Quits immediately. Completed images and the last checkpointed gallery are already on disk. |
 
-Press Ctrl+C again to quit immediately. Completed images and the last
-checkpointed gallery are already on disk. Rerun the same command to continue.
+Rerun the same command to continue.
 
 ## Limits
 
@@ -30,10 +30,16 @@ checkpointed gallery are already on disk. Rerun the same command to continue.
 | `timeout_secs` | 30 | 1–300 | Timeout for a listing or original download, in seconds. |
 | `request_delay_ms` | 500 | 0–60,000 | Minimum interval between HTTP request starts, in milliseconds. |
 
-Downloads are sequential. Listing bodies and saved HTML files are capped at
-16 MiB. Decoding has fixed bounds: 32,768 pixels per side, 128 Mi pixels
-(about 134 megapixels) per image, and at most 256 frames and 64 Mi cumulative
-canvas pixels for animations. Raising `max_image_mib` does not raise those bounds.
+Downloads are sequential. Some bounds are fixed, and raising `max_image_mib`
+does not raise them:
+
+| Fixed bound | Value |
+| --- | ---: |
+| Listing body or saved HTML file | 16 MiB |
+| Image side | 32,768 pixels |
+| Image area | 128 Mi pixels (about 134 megapixels) |
+| Animation frames | 256 |
+| Animation canvas, all frames together | 64 Mi pixels |
 
 Supported formats are JPEG, PNG/APNG, GIF, WebP, and BMP. Files are never
 resized or re-encoded. Unavailable, invalid, unsupported, or oversized
@@ -54,7 +60,28 @@ for any `Retry-After` before running again.
 ## Resume and deduplicate
 
 The index is checkpointed as the run proceeds. Rerun with the same `--output`
-to keep completed entries and skip known URLs. SHA-256 also detects identical
+to keep completed entries and skip known URLs:
+
+```text
+ result URL
+     │
+     ▼
+ URL in the index? ───── yes ───► skipped, no download
+     │ no
+     ▼
+ download ───────────── failed ─► unavailable, retried next run
+     │ ok
+     ▼
+ same bytes in index? ── yes ───► duplicate, only its URL is added
+     │ no
+     ▼
+ file rules, optional evaluation
+     │
+     ▼
+ images/, review/, or index only
+```
+
+SHA-256 also detects identical
 bytes from different URLs; different encodings of the same image are not
 deduplicated. Unavailable originals are retried on a later run.
 

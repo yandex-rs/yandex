@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 372" width="960" height="372" role="img" aria-labelledby="t d">
+<title id="t">The life of a search on the server</title>
+<desc id="d">A queued search runs when its turn comes. It ends as done, stopped, or failed. At a CAPTCHA it pauses until Continue or Stop. A failed search can be tried again.</desc>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;fill:#ececee}
+.m,.m text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace}.d{fill:#a3a6af}.b{fill:#9cc0ff}.y{fill:#fcd47a}.g{fill:#86efac}.r{fill:#fca5a5}.s{font-weight:600}
+.l{fill:none;stroke:#6f7480;stroke-width:1.6;stroke-dasharray:6 6;animation:f 1s linear infinite}
+@keyframes f{to{stroke-dashoffset:-12}}
+.p{fill:#17181b;stroke:#33363d}
+.run{animation:p 2.4s ease-in-out infinite}@keyframes p{50%{stroke:#9cc0ff}}
+.cap{animation:q 2.4s ease-in-out infinite}@keyframes q{50%{stroke:#fcd47a}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect x=".5" y=".5" width="959" height="371" rx="16" fill="#0d0e10" stroke="#2a2c32"/>
+<defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill="#6f7480"/></marker></defs><text x="32" y="40" font-size="18" class="s">The life of a search on the server</text>
+<g class=""><rect class="p" x="32" y="82" width="190" height="84" rx="12"/><text x="127.0" y="118.0" text-anchor="middle" font-size="16" class="s ">Queued</text><text x="127.0" y="140.0" text-anchor="middle" font-size="13" class="d">up to 20 can wait</text></g>
+<g class=""><rect class="p run" x="362" y="82" width="220" height="84" rx="12"/><text x="472.0" y="118.0" text-anchor="middle" font-size="16" class="s b">Running</text><text x="472.0" y="140.0" text-anchor="middle" font-size="13" class="d">one at a time</text></g>
+<g class=""><rect class="p" x="738" y="82" width="190" height="84" rx="12"/><text x="833.0" y="118.0" text-anchor="middle" font-size="16" class="s g">Done</text><text x="833.0" y="140.0" text-anchor="middle" font-size="13" class="d">images are saved</text></g>
+<g class=""><rect class="p" x="32" y="258" width="190" height="84" rx="12"/><text x="127.0" y="294.0" text-anchor="middle" font-size="16" class="s r">Failed</text><text x="127.0" y="316.0" text-anchor="middle" font-size="13" class="d">shows the reason</text></g>
+<g class=""><rect class="p cap" x="362" y="258" width="220" height="84" rx="12"/><text x="472.0" y="294.0" text-anchor="middle" font-size="16" class="s y">Paused at a CAPTCHA</text><text x="472.0" y="316.0" text-anchor="middle" font-size="13" class="d">waits up to 30 minutes</text></g>
+<g class=""><rect class="p" x="738" y="258" width="190" height="84" rx="12"/><text x="833.0" y="294.0" text-anchor="middle" font-size="16" class="s ">Stopped</text><text x="833.0" y="316.0" text-anchor="middle" font-size="13" class="d">found images are kept</text></g>
+<path class="l" marker-end="url(#a)" d="M224 124H358"/><path class="l" marker-end="url(#a)" d="M584 124H734"/>
+<path class="l" marker-end="url(#a)" d="M430 168V254"/><path class="l" marker-end="url(#a)" d="M514 256V170"/>
+<path class="l" marker-end="url(#a)" d="M584 150C670 160 680 230 734 274"/><path class="l" marker-end="url(#a)" d="M584 312H734"/>
+<path class="l" marker-end="url(#a)" d="M360 150C300 160 280 230 226 274"/><path class="l" marker-end="url(#a)" d="M100 256V170"/>
+<text x="291" y="114" text-anchor="middle" font-size="13" class="d">its turn</text><text x="659" y="114" text-anchor="middle" font-size="13" class="d">finished</text><text x="420" y="216" text-anchor="end" font-size="13" class="d">CAPTCHA</text><text x="524" y="216" text-anchor="start" font-size="13" class="d">Continue</text><text x="690" y="196" text-anchor="start" font-size="13" class="d">Stop</text><text x="659" y="304" text-anchor="middle" font-size="13" class="d">Stop</text><text x="268" y="196" text-anchor="end" font-size="13" class="d">error</text><text x="110" y="216" text-anchor="start" font-size="13" class="d">Try again</text>
+</svg>

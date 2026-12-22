@@ -29,6 +29,14 @@ cropping by default; small images are enlarged at most 2× so they stay sharp.
 at full resolution inside the same frame. Move the pointer to inspect different
 parts of the image, or move it off the photo to return to the fitted view.
 
+```text
+                 ↑ back to the image it is similar to
+                 │
+   previous ← [ image ] → next
+                 │
+                 ↓ its similar images ── ↓ theirs ── …
+```
+
 | Key or gesture | Action |
 | --- | --- |
 | <kbd>←</kbd> <kbd>→</kbd>, swipe | Previous or next image |
@@ -57,8 +65,12 @@ See [Similar images](./similar-images) for how they are found. In the gallery:
 
 ## Themes
 
-The sun, moon, and monitor buttons in the header switch between light, dark,
-and system themes. **System** follows your operating system and is the default.
+| Button | Theme |
+| --- | --- |
+| Sun | Light |
+| Moon | Dark |
+| Monitor | **System** (default): follows your operating system |
+
 The choice is remembered by the browser.
 
 ## Links and refresh

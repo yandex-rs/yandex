@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 350" width="860" height="350" role="img" aria-labelledby="t d">
+<title id="t">A yandex run in a terminal</title>
+<desc id="d">The command archives the query Macro photography nature. Two results pages are read, 56 originals are saved, 4 are duplicates, and the gallery is written to nature/index.html.</desc>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;fill:#ececee}
+.m,.m text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono',monospace}.d{fill:#a3a6af}.b{fill:#9cc0ff}.y{fill:#fcd47a}.g{fill:#86efac}.r{fill:#fca5a5}.s{font-weight:600}
+.ty{opacity:0;animation:ty 14s infinite}@keyframes ty{0%{opacity:1;transform:translateX(0);animation-timing-function:steps(70)}18%{opacity:1;transform:translateX(588px)}18.5%,100%{opacity:0;transform:translateX(588px)}}
+.k1{animation:k1 14s infinite}@keyframes k1{0%,42%{opacity:0}42.5%,97%{opacity:1}100%{opacity:0}}
+.k2{animation:k2 14s infinite}@keyframes k2{0%,66%{opacity:0}66.5%,97%{opacity:1}100%{opacity:0}}
+.k3{animation:k3 14s infinite}@keyframes k3{0%,69%{opacity:0}69.5%,97%{opacity:1}100%{opacity:0}}
+.k4{animation:k4 14s infinite}@keyframes k4{0%,70%{opacity:0}70.5%,97%{opacity:1}100%{opacity:0}}
+.k5{animation:k5 14s infinite}@keyframes k5{0%,71%{opacity:0}71.5%,97%{opacity:1}100%{opacity:0}}
+.k6{animation:k6 14s infinite}@keyframes k6{0%,72%{opacity:0}72.5%,97%{opacity:1}100%{opacity:0}}
+.k7{animation:k7 14s infinite}@keyframes k7{0%,73%{opacity:0}73.5%,97%{opacity:1}100%{opacity:0}}
+.k8{animation:k8 14s infinite}@keyframes k8{0%,75%{opacity:0}75.5%,97%{opacity:1}100%{opacity:0}}
+.v1{opacity:0;animation:v1 14s infinite}@keyframes v1{0%,20%{opacity:0}20.5%,42%{opacity:1}42.5%,100%{opacity:0}}
+.w1{transform-origin:206px 0;animation:w1 14s infinite}@keyframes w1{0%,20%{transform:scaleX(0.01);animation-timing-function:steps(12)}42%,100%{transform:scaleX(0.26)}}
+.v2{opacity:0;animation:v2 14s infinite}@keyframes v2{0%,43%{opacity:0}43.5%,66%{opacity:1}66.5%,100%{opacity:0}}
+.w2{transform-origin:206px 0;animation:w2 14s infinite}@keyframes w2{0%,43%{transform:scaleX(0.26);animation-timing-function:steps(12)}66%,100%{transform:scaleX(0.56)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect x=".5" y=".5" width="859" height="349" rx="16" fill="#0d0e10" stroke="#2a2c32"/>
+<g fill="#3a3c42"><circle cx="24" cy="22" r="6"/><circle cx="44" cy="22" r="6"/><circle cx="64" cy="22" r="6"/></g>
+<path d="M0 44H860" stroke="#1f2126"/>
+<g class="m" font-size="14" xml:space="preserve">
+<text x="28" y="78" class="g">$</text>
+<text x="46" y="78" textLength="588" lengthAdjust="spacingAndGlyphs" class="s">yandex "Macro photography nature" --output nature --offline --progress</text>
+<g class="ty"><rect x="46" y="63" width="600" height="21" fill="#0d0e10"/><rect x="47" y="65" width="8" height="17" fill="#9cc0ff"/></g>
+<g class="k1"><text x="28" y="102"><tspan class="d">yandex:</tspan> <tspan class="g">✓</tspan> page 1: 30 results, 26 new</text></g>
+<g class="k2"><text x="28" y="126"><tspan class="d">yandex:</tspan> <tspan class="g">✓</tspan> page 2: 30 results, 30 new</text></g>
+<g class="k3"><text x="28" y="150"><tspan class="g">✓</tspan> <tspan class="s">Read 2 results pages — the --max-pages limit. Raise it to continue.</tspan></text></g>
+<g class="k4"><text x="46" y="198">Saved</text><text x="238" y="198" text-anchor="end">56</text><text x="256" y="198" class="d"></text></g>
+<g class="k5"><text x="46" y="222">In review</text><text x="238" y="222" text-anchor="end" class="d">0</text><text x="256" y="222" class="d"></text></g>
+<g class="k6"><text x="46" y="246">Duplicates</text><text x="238" y="246" text-anchor="end">4</text><text x="256" y="246" class="d">already archived or identical</text></g>
+<g class="k7"><text x="46" y="270">Unavailable</text><text x="238" y="270" text-anchor="end" class="d">0</text><text x="256" y="270" class="d"></text></g>
+<g class="k8"><text x="28" y="318"><tspan class="s">Gallery</tspan>  <tspan class="b">file:///Users/you/nature/index.html</tspan></text></g>
+<g class="v1"><text x="28" y="102"><tspan class="d">yandex:</tspan> page 1/2</text><rect x="206" y="91" width="180" height="13" rx="2" fill="#26282e"/><rect class="w1" x="206" y="91" width="180" height="13" rx="2" fill="#9cc0ff"/><text x="400" y="102" class="d">downloading originals…</text></g>
+<g class="v2"><text x="28" y="126"><tspan class="d">yandex:</tspan> page 2/2</text><rect x="206" y="115" width="180" height="13" rx="2" fill="#26282e"/><rect class="w2" x="206" y="115" width="180" height="13" rx="2" fill="#9cc0ff"/><text x="400" y="126" class="d">downloading originals…</text></g>
+</g>
+</svg>

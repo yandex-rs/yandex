@@ -42,6 +42,19 @@
   stroke-linejoin: round;
 }
 
+/* Diagrams bring their own dark card, so they look the same in both themes. */
+.vp-doc img[src*='/diagrams/'] {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 24px auto;
+}
+
+/* Keep box-drawing characters joined up in ASCII diagrams. */
+.vp-doc div.language-text code {
+  line-height: 1.35;
+}
+
 /* Home page sections below the features */
 .yx-home {
   max-width: 1152px;
@@ -133,38 +146,10 @@
   color: var(--vp-c-text-1);
 }
 
-.yx-terminal {
-  max-width: 760px;
+.yx-diagram {
+  display: block;
   margin: 0 auto;
-  overflow: hidden;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 14px;
-  background: #0d0e10;
-  box-shadow: 0 30px 80px -40px rgba(15, 23, 42, 0.6);
 }
-.yx-terminal-bar {
-  display: flex;
-  gap: 7px;
-  padding: 12px 14px;
-  border-bottom: 1px solid #1f2126;
-}
-.yx-terminal-bar span {
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: #3a3c42;
-}
-.yx-terminal pre {
-  margin: 0;
-  padding: 18px 20px 20px;
-  overflow-x: auto;
-  color: #d7d8dc;
-  font: 13px/1.65 var(--vp-font-family-mono);
-}
-.yx-terminal .c-dim { color: #8b8e96; }
-.yx-terminal .c-ok { color: #86efac; }
-.yx-terminal .c-acc { color: #9cc0ff; }
-.yx-terminal .c-b { color: #ffffff; font-weight: 600; }
 
 .yx-cta {
   margin-top: 88px;
@@ -211,4 +196,14 @@
   .yx-shots {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.vp-doc kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--vp-c-divider);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--vp-c-bg-soft);
+  font: 600 0.8em var(--vp-font-family-mono);
+  white-space: nowrap;
 }

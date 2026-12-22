@@ -1,6 +1,17 @@
 # Choose an input
 
-The positional argument is a text query or a Yandex Images URL.
+The positional argument is a text query or a Yandex Images URL. The kind of URL
+decides what is archived:
+
+| You pass | You archive | Typical sign in the URL |
+| --- | --- | --- |
+| [Text query](#text-query) | The results of that search | – |
+| [Results URL](#results-url) | The same results, with the filters you set in the browser | `text=…` |
+| [Viewer URL](#single-image-viewer-or-similar-results-url) | The related images around one result | `img_url=…` or `rpt=simage` |
+| [Similar-results URL](#single-image-viewer-or-similar-results-url) | The images similar to a picture | `cbir_page=similar` |
+
+Starting from a picture on your computer instead? See
+[Search by image](./similar-images#search-by-image).
 
 ## Text query
 
@@ -11,8 +22,11 @@ yandex "Macro photography nature" --orientation vertical --kind photo \
   --color orange --size large --format png --output nature-filtered --offline
 ```
 
-Use `--domain` to search another supported site: `yandex.com` (default),
-`yandex.ru`, `yandex.by`, `yandex.kz`, `yandex.com.tr`, or `yandex.co.il`.
+Use `--domain` to search another supported site:
+
+| `yandex.com` | `yandex.ru` | `yandex.by` | `yandex.kz` | `yandex.com.tr` | `yandex.co.il` |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| default | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 ## Results URL
 

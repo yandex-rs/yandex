@@ -9,21 +9,38 @@ verification, use browser cookies, or accept a verification code. With
 `--serve`, a search pauses at a CAPTCHA and the page offers **Open CAPTCHA** and
 **Continue** instead; see [Local server](./server#if-yandex-asks-for-a-captcha).
 
+## What to do
+
+```text
+ CAPTCHA ──► solve it in your browser ──► Continue
+                                             │
+                       ┌─────────────────────┴───┐
+                       ▼                         ▼
+               the run carries on          still blocked?
+                                           save the results page
+                                           and import it instead
+```
+
 ## Choices at the prompt
 
-`--on-challenge auto` (default) prompts only when stdin and stderr are
-terminals. Use `--on-challenge prompt` to require a terminal, or
-`--on-challenge stop` to never prompt. Stopping exits with an error and keeps
-completed entries.
+| `--on-challenge` | Behavior |
+| --- | --- |
+| `auto` (default) | Prompts only when stdin and stderr are terminals. |
+| `prompt` | Always prompts, and requires a terminal. |
+| `stop` | Never prompts. |
 
-- **Open** — press <kbd>o</kbd> to open the CAPTCHA in your default browser.
-- **Continue** — press <kbd>Enter</kbd> or <kbd>r</kbd> after solving the CAPTCHA.
-  The CLI retries the blocked request in its own HTTP session. Browser
-  verification may belong to a separate session, so the retry can still be
-  blocked. At most three manual retries are allowed per request.
-- **Import now** — if offered, press <kbd>i</kbd> and give the results URL and
-  saved HTML described below. The run continues from that page.
-- **Stop** — press <kbd>q</kbd> to keep completed work and import later.
+Stopping exits with an error and keeps completed entries.
+
+| Key | Choice | What it does |
+| --- | --- | --- |
+| <kbd>o</kbd> | **Open** | Opens the CAPTCHA in your default browser. |
+| <kbd>Enter</kbd> or <kbd>r</kbd> | **Continue** | Repeats the blocked request. Press it after solving the CAPTCHA. |
+| <kbd>i</kbd> | **Import now** | If offered, asks for the results URL and saved HTML described below, and continues from that page. |
+| <kbd>q</kbd> | **Stop** | Keeps completed work, so you can import later. |
+
+**Continue** uses the CLI's own HTTP session. Browser verification may belong to
+a separate session, so the retry can still be blocked. At most three manual
+retries are allowed per request.
 
 ## Import a browser-saved results page
 

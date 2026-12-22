@@ -10,6 +10,16 @@ yandex --serve --output galleries --port 0   # any free port
 
 The folder is created if it does not exist. Open the printed address.
 
+```text
+galleries/               http://localhost:8787/
+├── red-fox/        ◄──► /g/red-fox/        one page per gallery
+│   ├── index.json
+│   ├── index.html
+│   ├── images/
+│   └── review/
+└── macro-nature/   ◄──► /g/macro-nature/
+```
+
 ## Galleries
 
 The home page lists every gallery in the folder: each subfolder that contains
@@ -56,6 +66,8 @@ similar images found so far, and the list grows while you browse. See
 
 ## Queued searches
 
+![A queued search runs when its turn comes. It ends as done, stopped, or failed. At a CAPTCHA it pauses until Continue or Stop. A failed search can be tried again.](/diagrams/search-states.svg)
+
 You can start a search at any time. One search runs at a time, across all
 galleries, which keeps the request rate to Yandex modest. A search started while
 another runs waits in a queue and starts automatically when the ones ahead of it
@@ -95,11 +107,11 @@ found before the CAPTCHA are always kept.
 
 ## Move or delete
 
-- **Move to Review** / **Move to Kept** moves the file between `review/` and
-  `images/`.
-- **Delete** (or the <kbd>Delete</kbd> key) removes the file after you confirm.
-  The image stays in `index.json` as discarded, so later runs do not download
-  its URL again.
+| Action | File | `index.json` |
+| --- | --- | --- |
+| **Move to Review** | `images/` → `review/` | `review` |
+| **Move to Kept** | `review/` → `images/` | `keep` |
+| **Delete**, or the <kbd>Delete</kbd> key | Removed after you confirm | `discard`, so later runs do not download its URL again |
 
 `index.html` on disk is updated too, so the offline copy stays current.
 
@@ -110,6 +122,11 @@ Searches use the settings of the server: pass `--config settings.toml` to
 result-page and image limits come from the dialogs.
 
 ## Security
+
+::: danger Keep the server on your own machine
+It has no accounts: anyone who can reach the port can create, change, and
+delete galleries.
+:::
 
 - By default the server listens on `127.0.0.1` only. `--bind 0.0.0.0` listens
   on every interface; use it [in a container](./docker), and publish the port on
@@ -123,5 +140,4 @@ result-page and image limits come from the dialogs.
 - A change is refused while another run is writing to the same archive; try
   again when it ends.
 
-Anyone who can reach the port can use the server, so do not expose it to other
-machines. Press Ctrl+C to stop it.
+Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop the server.

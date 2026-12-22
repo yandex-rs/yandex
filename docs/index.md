@@ -88,6 +88,16 @@ yandex --serve
 
 <section class="yx-section">
 
+## How a run works
+
+<p class="yx-lead">Each result is downloaded, checked, and filed before the next one starts.</p>
+
+<img class="yx-diagram" src="/diagrams/pipeline.svg" alt="Read results, get each original, check it, then store it in images, in review, or only in the index. The index and gallery are saved after every image." loading="lazy">
+
+</section>
+
+<section class="yx-section">
+
 ## A gallery that works without the internet
 
 <p class="yx-lead">Filter, sort, and browse thousands of images. Keyboard-first, touch-friendly, and it remembers where you were when you refresh.</p>
@@ -107,26 +117,21 @@ yandex --serve
 
 <section class="yx-section">
 
+## Follow similar images
+
+<p class="yx-lead">Press ↓ on any image to see its similar images, and ↓ again for theirs.</p>
+
+<img class="yx-diagram" src="/diagrams/similar.svg" alt="Animation: choosing an image opens a row of similar images, and choosing one of those opens another row" loading="lazy">
+
+</section>
+
+<section class="yx-section">
+
 ## Clear progress, readable results
 
 <p class="yx-lead">A live status line while it works, and a summary you can read at a glance. Pipe it, and you get JSON instead.</p>
 
-<div class="yx-terminal">
-<div class="yx-terminal-bar"><span></span><span></span><span></span></div>
-
-<pre><span class="c-dim">$</span> yandex "Macro photography nature" --output nature --offline --progress
-<span class="c-dim">yandex:</span> <span class="c-ok">✓</span> page 1: 30 results, 26 new
-<span class="c-dim">yandex:</span> <span class="c-ok">✓</span> page 2: 30 results, 30 new
-<span class="c-ok">✓</span> <span class="c-b">Read 2 results pages — the --max-pages limit. Raise it to continue.</span>
-
-  Saved                  56
-  In review               0
-  Duplicates              4  <span class="c-dim">already archived or identical</span>
-  Unavailable             0
-
-<span class="c-b">Gallery</span>  <span class="c-acc">file:///Users/you/nature/index.html</span></pre>
-
-</div>
+<img class="yx-diagram" src="/diagrams/terminal.svg" alt="Animation: one command reads two results pages, saves 56 originals, and prints a summary with a link to the gallery" loading="lazy">
 
 </section>
 

@@ -16,6 +16,16 @@ fn main() -> anyhow::Result<()> {
 All operations are blocking; run them off async executor threads. Files and
 index checkpoints stay on disk if a run stops.
 
+```text
+ Config ──────┐             ┌──► archive folder on disk
+              ▼             │
+ input ──► archive(…) ──────┼──► Report: counts, stop reason
+              ▲ │           │
+    continue? │ │ progress, └──► or an error, like Challenge
+              │ ▼ challenge
+            Observer
+```
+
 ## Functions
 
 | Function | Purpose |

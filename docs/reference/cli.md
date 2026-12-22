@@ -9,6 +9,15 @@ URL. It is optional with `--similar-to` and `--render-existing`, and not used
 with `--similar-to-file` or `--serve`.
 Run `yandex --help` for the full text.
 
+| Mode | Command |
+| --- | --- |
+| Archive a search or URL | `yandex [OPTIONS] <INPUT>` |
+| Import a saved results page | `yandex --from-html <FILE> <URL>` |
+| Find similar to an archived image | `yandex --similar-to <IMAGE_ID> [URL]` |
+| Find similar to a picture | `yandex --similar-to-file <FILE>` |
+| Serve galleries in the browser | `yandex --serve` |
+| Rebuild a gallery | `yandex --render-existing` |
+
 ## Archive options
 
 | Option | Description |
@@ -50,7 +59,7 @@ or with `--json`, it prints a JSON report:
 
 | Field | Meaning |
 | --- | --- |
-| `stop` | Why the run ended: `limit`, `page_limit`, `saved_page`, `exhausted`, `repeated_page`, or `interrupted`. |
+| `stop` | [Why the run ended](#stop-reasons). |
 | `pages` | Result pages read. |
 | `attempted` | New originals tried. |
 | `saved`, `review`, `discarded` | Outcomes of new originals. |
@@ -59,6 +68,17 @@ or with `--json`, it prints a JSON report:
 | `evaluation_failures` | Evaluation requests that failed. |
 | `warnings` | Up to ten examples of problems. |
 | `next_page` | For a saved page: the next results URL to open and save. |
+
+### Stop reasons
+
+| `stop` | Meaning |
+| --- | --- |
+| `limit` | `--limit` new originals were attempted. |
+| `page_limit` | `--max-pages` result pages were read. |
+| `saved_page` | The saved results page was imported. |
+| `exhausted` | There were no more results. |
+| `repeated_page` | Yandex returned a results page again. |
+| `interrupted` | You pressed Ctrl+C. |
 
 ## Exit status
 

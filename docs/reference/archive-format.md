@@ -15,6 +15,16 @@ Files are named by the SHA-256 of their bytes, for example
 file already uses the name. Writes are atomic: an interrupted run never leaves a
 partial index or image.
 
+### File names
+
+```text
+images/3ffd93ff…b5-1.jpg
+└──┬─┘ └────┬────┘ │ └┬┘
+ folder  SHA-256   │  format: jpg, png, gif, webp, bmp
+ images  = the     │
+ review  image ID  only if the plain name was taken
+```
+
 ## `index.json`
 
 ```json
@@ -46,6 +56,24 @@ partial index or image.
   }
 }
 ```
+
+How the parts refer to each other:
+
+```text
+entries[] ──► sha256 ◄── aliases[]   other URLs with the same bytes
+   │            ▲
+   │ path       └─────── similar     seed ID → similar IDs
+   ▼
+images/ or review/
+```
+
+| `status` | Folder | `path` |
+| --- | --- | --- |
+| `keep` | `images/` | The file |
+| `review` | `review/` | The file |
+| `discard` | None | `null` |
+
+### Fields
 
 | Field | Meaning |
 | --- | --- |
